@@ -1,15 +1,16 @@
 package gcp
 
 import (
-	compute "cloud.google.com/go/compute/apiv1"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+
+	compute "cloud.google.com/go/compute/apiv1"
 	"google.golang.org/api/option"
 	computepb "google.golang.org/genproto/googleapis/cloud/compute/v1"
 	"google.golang.org/protobuf/proto"
-	"log/slog"
 )
 
 const (
@@ -19,9 +20,9 @@ const (
 )
 
 type Config struct {
-	ProjectID string `json:"projectID"` // GCP 项目 ID
-	Zone      string `json:"zone"`      // 机房
-	CredFile  string `json:"credFile"`  // GCP 凭证文件路径
+	ProjectID string `json:"projectID"` // GCP project ID
+	Zone      string `json:"zone"`      // Zone/region
+	CredFile  string `json:"credFile"`  // GCP credential file path
 }
 
 func NewScalingOperate(gcpCfg *Config, sshKey string,
@@ -81,23 +82,23 @@ func (gc *ScalingOperate) CreateVM(ctx context.Context, vmName string, pre strin
 		Type:       proto.String(computepb.AttachedDisk_PERSISTENT.String()),
 		InitializeParams: &computepb.AttachedDiskInitializeParams{
 			SourceImage: proto.String(gc.sourceImage),
-			DiskSizeGb:  proto.Int64(10), // 确保客户端在使用后被关闭
+			DiskSizeGb:  proto.Int64(10), // Ensure client is closed after use
 		},
 	}
 
 	networkInterface := &computepb.NetworkInterface{
 		Network: proto.String("global/networks/default"),
-		AccessConfigs: []*computepb.AccessConfig{ // 自动删除
+		AccessConfigs: []*computepb.AccessConfig{ // Auto-delete
 			{
-				Name: proto.String("External NAT"),   // 持久化磁盘类型
-				Type: proto.String("ONE_TO_ONE_NAT"), // 让系统自动分配公网IP
+				Name: proto.String("External NAT"),   // Persistent disk type
+				Type: proto.String("ONE_TO_ONE_NAT"), // Let system auto-assign public IP
 			},
 		},
 	}
 
 	instance := &computepb.Instance{
 		Name:        proto.String(vmName),
-		MachineType: proto.String(fmt.Sprintf("zones/%s/machineTypes/%s", gc.zone, gc.instanceType)), // 使用默认网络
+		MachineType: proto.String(fmt.Sprintf("zones/%s/machineTypes/%s", gc.zone, gc.instanceType)), // Use default network
 		Disks:       []*computepb.AttachedDisk{bootDisk},
 		NetworkInterfaces: []*computepb.NetworkInterface{
 			networkInterface,
@@ -171,7 +172,7 @@ func (gc *ScalingOperate) GetVMPublicIP(ctx context.Context, vmName string,
 	return natIP, nil
 }
 
-// DeleteVM 删除指定的 VM
+// DeleteVM deletes the specified VM
 func (gc *ScalingOperate) DeleteVM(ctx context.Context, vmName string, pre string, logger *slog.Logger) error {
 
 	instancesClient, err := compute.NewInstancesRESTClient(ctx, option.WithCredentialsFile(gc.credFile))

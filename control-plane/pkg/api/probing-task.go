@@ -3,16 +3,17 @@ package api
 import (
 	model "control-plane/model"
 	"control-plane/storage"
-	"control-plane/sync/etcd-client"
+	etcd_client "control-plane/sync/etcd-client"
 	"control-plane/util"
 	"encoding/json"
 	"fmt"
-	"github.com/gin-gonic/gin"
-	clientv3 "go.etcd.io/etcd/client/v3"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"github.com/gin-gonic/gin"
+	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
 const (
@@ -25,7 +26,7 @@ var (
 	CloudStorageMap map[string]CloudStorageTarget
 )
 
-// NodeProbeAPIHandler 提供获取节点探测任务的接口
+// NodeProbeAPIHandler provides interface for getting node probing tasks
 type NodeProbeAPIHandler struct {
 	etcdClient *clientv3.Client
 	logger     *slog.Logger
@@ -72,7 +73,7 @@ func LoadCloudStorageTargetsFromExeDir() (map[string]CloudStorageTarget, error) 
 	return cloudStorageMap, nil
 }
 
-// NewNodeProbeAPIHandler 初始化
+// NewNodeProbeAPIHandler initializes the handler
 func NewNodeProbeAPIHandler(cli *clientv3.Client, logger *slog.Logger) *NodeProbeAPIHandler {
 	return &NodeProbeAPIHandler{
 		etcdClient: cli,
@@ -85,30 +86,30 @@ func NewNodeProbeAPIHandler(cli *clientv3.Client, logger *slog.Logger) *NodeProb
 func (h *NodeProbeAPIHandler) GetProbeTasks(c *gin.Context) {
 	resp := model.ApiResponse{
 		Code: 500,
-		Msg:  "服务端内部错误",
+		Msg:  "Internal server error",
 		Data: nil,
 	}
 
 	pre := util.GenerateRandomLetters(5)
 
-	// 1. 从Etcd获取所有节点
+	// 1. Get all nodes from Etcd
 	nodeMap, err := etcd_client.GetPrefixAll(h.etcdClient, "/routing/", pre, h.logger)
 	if err != nil {
 		resp.Code = 500
-		resp.Msg = "获取节点信息失败：" + err.Error()
+		resp.Msg = "Failed to get node information: " + err.Error()
 		c.JSON(http.StatusOK, resp)
 		h.logger.Error(resp.Msg)
 		return
 	}
 
-	// 2. 解析每个节点JSON，生成Targets列表
+	// 2. Parse each node JSON and generate targets list
 	var tasks []model.ProbeTask
 	//ip_, _ := util.GetPublicIP()
 	ip_ := util.Config_.Node.IP.Public
 	for k, nodeJson := range nodeMap {
 		var telemetry storage.NetworkTelemetry
 		if err := json.Unmarshal([]byte(nodeJson), &telemetry); err != nil {
-			h.logger.Warn("解析节点JSON失败，跳过", slog.String("pre", pre),
+			h.logger.Warn("Failed to parse node JSON, skipping", slog.String("pre", pre),
 				slog.String("ip", k), slog.Any("error", err))
 			continue
 		}
@@ -117,7 +118,7 @@ func (h *NodeProbeAPIHandler) GetProbeTasks(c *gin.Context) {
 			continue
 		}
 
-		//选取controller作为 node代理节点进行探测
+		// Select controller as node proxy for probing
 		tasks = append(tasks, model.ProbeTask{
 			TargetType: Node,
 			Provider:   telemetry.Provider,
@@ -138,14 +139,14 @@ func (h *NodeProbeAPIHandler) GetProbeTasks(c *gin.Context) {
 		})
 	}
 
-	// 3. 返回JSON
+	// 3. Return JSON
 	resp.Code = 200
-	resp.Msg = "成功获取节点探测任务"
+	resp.Msg = "Successfully retrieved node probing tasks"
 	resp.Data = tasks
 	c.JSON(http.StatusOK, resp)
 }
 
-// InitNodeProbeRouter 初始化路由
+// InitNodeProbeRouter initializes routes
 func InitNodeProbeRouter(router *gin.Engine, cli *clientv3.Client, logger *slog.Logger) *gin.Engine {
 	r := router
 	apiV1 := r.Group("/api/v1")

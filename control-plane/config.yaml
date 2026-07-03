@@ -1,14 +1,14 @@
-# config-.yaml
+# config.yaml
 port: "8081"
 envoy_path_base: "/root"
-envoy_path: "/root/envoy"       # Envoy 可执行文件路径
-envoy_log: "/root/envoy.log"       # Envoy 日志文件路径
+envoy_path: "/root/envoy"       # Envoy executable path
+envoy_log: "/root/envoy.log"       # Envoy log file path
 envoy_config: "/root/envoy-mini.yaml"
-server_list:                             # Etcd 集群所有节点
+server_list:                             # All Etcd cluster nodes
   - "173.199.92.182"
-server_ip: "173.199.92.182"                    # 当前节点 IP
-data_dir: "/root/etcd"                # Etcd 数据目录
-#name: "etcd-1"                            # 当前节点名字
+server_ip: "173.199.92.182"                    # Current node IP
+data_dir: "/root/etcd"                # Etcd data directory
+#name: "etcd-1"                            # Current node name
 
 scaling:
   username: "root"
@@ -25,19 +25,19 @@ scaling:
 node:
   provider: "vultr"        # gcp | aws | azure | vultr | digitalocean | onprem
   continent: "northAmerica"      # ONLY field used for bandwidth / cost query
-  country: "us"          # 可选，用于日志/解释/未来扩展
-  city: "chicago"          # 可选，用于日志/解释/未来扩展
+  country: "us"          # Optional, for logging/interpretability/future extension
+  city: "chicago"          # Optional, for logging/interpretability/future extension
   ip:
-    private: "0.0.0.0"  # 内网 IP
-    public: "173.199.92.182" # 公网 IP 作为hostname
+    private: "0.0.0.0"  # Internal IP
+    public: "173.199.92.182" # External IP as hostname
 
 proxy:
   ips:
     - "173.199.92.182"
 
-# scaling的config代替
+# Replaced by scaling.config
 #gcp:
-#  projectID: "civil-honor-480405-e0"      # 替换为你的 GCP 项目 ID
-#  zone: "asia-east2-c"                   # 机房
-#  vmPrefix: "scaling-vm-"                     # VM 名称前缀（不是具体名字）
-#  credFile: "/root/civil-honor-480405-e0-e62b994bbc27.json"  # GCP 凭证文件路径`
+#  projectID: "civil-honor-480405-e0"      # Replace with your GCP project ID
+#  zone: "asia-east2-c"                   # Zone/region
+#  vmPrefix: "scaling-vm-"                     # VM name prefix (not the actual name)
+#  credFile: "/root/civil-honor-480405-e0-e62b994bbc27.json"  # GCP credential file path`

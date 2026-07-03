@@ -3,14 +3,15 @@ package scaling
 import (
 	"control-plane/util"
 	"fmt"
-	"github.com/pkg/sftp"
-	"golang.org/x/crypto/ssh"
 	"io"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/pkg/sftp"
+	"golang.org/x/crypto/ssh"
 )
 
 var (
@@ -40,18 +41,18 @@ type SSHConfig struct {
 	Username   string
 	Host       string
 	Port       string
-	PrivateKey string // 留空则使用密码
-	Password   string // 新增：密码字段
+	PrivateKey string // Leave empty to use password
+	Password   string // New: password field
 }
 
 func sshToDeployBinary(config *SSHConfig, localPath_, remotePath_, binaryString_, pre string, logger *slog.Logger) error {
 
 	logger.Info("SshToDeployBinary", slog.String("pre", pre))
 
-	// 构建 SSH 认证方式
+	// Build SSH authentication methods
 	var authMethods []ssh.AuthMethod
 
-	// 1. 如果有私钥路径 → 使用私钥登录
+	// 1. If private key path exists → use private key auth
 	if config.PrivateKey != "" {
 		key, err := os.ReadFile(config.PrivateKey)
 		if err != nil {
@@ -66,14 +67,14 @@ func sshToDeployBinary(config *SSHConfig, localPath_, remotePath_, binaryString_
 		authMethods = append(authMethods, ssh.PublicKeys(signer))
 		logger.Info("Using private key auth", slog.String("pre", pre))
 	} else if config.Password != "" {
-		// 2. 没有私钥 → 使用密码登录
+		// 2. No private key → use password auth
 		authMethods = append(authMethods, ssh.Password(config.Password))
 		logger.Info("Using password auth", slog.String("pre", pre))
 	} else {
 		return fmt.Errorf("no private key or password provided")
 	}
 
-	// SSH 配置
+	// SSH configuration
 	clientConfig := &ssh.ClientConfig{
 		User:            config.Username,
 		Auth:            authMethods,
@@ -81,7 +82,7 @@ func sshToDeployBinary(config *SSHConfig, localPath_, remotePath_, binaryString_
 		Timeout:         30 * time.Second,
 	}
 
-	// 连接
+	// Connect
 	dialer := &net.Dialer{Timeout: 10 * time.Second}
 	tcpConn, err := dialer.Dial("tcp", net.JoinHostPort(config.Host, config.Port))
 	if err != nil {
@@ -97,14 +98,14 @@ func sshToDeployBinary(config *SSHConfig, localPath_, remotePath_, binaryString_
 	client := ssh.NewClient(conn, chans, reqs)
 	defer client.Close()
 
-	// 上传文件
+	// Upload files
 	err = UploadDirSFTP(client, localPath_, remotePath_)
 	if err != nil {
 		return fmt.Errorf("failed to upload binary: %v", err)
 	}
 	logger.Info("UploadDirSFTP success", slog.String("pre", pre))
 
-	// 执行命令
+	// Execute commands
 	session, err := client.NewSession()
 	if err != nil {
 		return fmt.Errorf("failed to create session: %v", err)
@@ -120,7 +121,7 @@ func sshToDeployBinary(config *SSHConfig, localPath_, remotePath_, binaryString_
 	return nil
 }
 
-// uploadBinaryToRemote 上传二进制文件到远程服务器
+// uploadBinaryToRemote uploads binary files to remote server
 func UploadDirSFTP(sshClient *ssh.Client, localDir, remoteDir string) error {
 
 	sftpClient, err := sftp.NewClient(sshClient)
@@ -148,7 +149,7 @@ func UploadDirSFTP(sshClient *ssh.Client, localDir, remoteDir string) error {
 
 		remotePath := filepath.Join(remoteDir, relPath)
 		if info.IsDir() {
-			// 创建远端目录
+			// Create remote directory
 			return sftpClient.MkdirAll(remotePath)
 		}
 
@@ -175,7 +176,7 @@ func UploadDirSFTP(sshClient *ssh.Client, localDir, remoteDir string) error {
 	})
 }
 
-// startBinaryInBackground 在远程服务器上启动二进制文件，且不阻塞
+// startBinaryInBackground starts binary on remote server without blocking
 func startBinaryInBackground(session *ssh.Session, remotePath_ string, binaryString_ string, pre string, logger *slog.Logger) error {
 
 	if remotePath_ == "" || binaryString_ == "" {

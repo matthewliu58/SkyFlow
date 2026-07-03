@@ -4,18 +4,19 @@ import (
 	model "control-plane/model"
 	"control-plane/routing"
 	"control-plane/util"
-	"github.com/gin-gonic/gin"
 	"log/slog"
 	"net/http"
+
+	"github.com/gin-gonic/gin"
 )
 
-// UserRoutingAPIHandler 提供获取用户传输文件的路由信息
+// UserRoutingAPIHandler provides routing information for user file transfers
 type UserRoutingAPIHandler struct {
 	GM     *routing.GraphManager
 	Logger *slog.Logger
 }
 
-// NewUserRoutingAPIHandler 初始化
+// NewUserRoutingAPIHandler initializes the handler
 func NewUserRoutingAPIHandler(gm *routing.GraphManager, logger *slog.Logger) *UserRoutingAPIHandler {
 	return &UserRoutingAPIHandler{
 		GM:     gm,
@@ -39,14 +40,14 @@ func (h *UserRoutingAPIHandler) GetUserRoute(c *gin.Context) {
 		Data: nil,
 	}
 
-	// 解析 header 信息（如果有）
+	// Parse header information (if present)
 	filename := c.GetHeader("X-File-Name")
 
-	// 解析 body JSON
+	// Parse body JSON
 	var req routing.EndPoints
 	if err := c.ShouldBindJSON(&req); err != nil {
 		resp.Code = 400
-		resp.Msg = "请求体解析失败：" + err.Error()
+		resp.Msg = "Failed to parse request body: " + err.Error()
 		c.JSON(http.StatusOK, resp)
 		h.Logger.Warn("PostUserRoute parse body failed",
 			slog.String("pre", pre), slog.Any("error", err))
@@ -56,19 +57,19 @@ func (h *UserRoutingAPIHandler) GetUserRoute(c *gin.Context) {
 	h.Logger.Info("UserRoute POST request", slog.String("pre", pre),
 		slog.String("fileName", filename), slog.Any("endPoints", req))
 
-	//调用 GraphManager 获取最优路径 可以把 GetBestPath 改成支持从客户端到服务器
+	// Call GraphManager to get optimal path. GetBestPath can be modified to support client-to-server routing
 	paths := h.GM.Routing(req, pre, h.Logger)
 
 	h.Logger.Info("UserRoute POST response", slog.String("pre", pre),
 		slog.Any("routing", paths))
 
 	resp.Code = 200
-	resp.Msg = "成功获取路径"
+	resp.Msg = "Successfully retrieved path"
 	resp.Data = paths
 	c.JSON(http.StatusOK, resp)
 }
 
-// InitUserRoutingRouter 初始化用户路由 API 路由
+// InitUserRoutingRouter initializes user routing API routes
 func InitUserRoutingRouter(router *gin.Engine, gm *routing.GraphManager, logger *slog.Logger) *gin.Engine {
 	apiV1 := router.Group("/api/v1")
 	{

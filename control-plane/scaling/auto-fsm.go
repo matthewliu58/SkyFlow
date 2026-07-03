@@ -35,12 +35,12 @@ func (s *Scaler) StartAutoScalingTicker(pre string) {
 	}()
 }
 
-// StopTicker 停止定时任务
+// StopTicker stops the periodic task
 func (s *Scaler) StopTicker() {
 	close(s.stopChan)
 }
 
-// 计算当前扰动量 \widetilde P_i(t)
+// Calculate current perturbation \widetilde P_i(t)
 func (s *Scaler) calculatePerturbation(pre string) float64 {
 
 	var queue []interface{}
@@ -83,7 +83,7 @@ func (s *Scaler) calculateDelta(node *NodeState) float64 {
 	return delta
 }
 
-// calculateCost 按论文公式计算成本
+// calculateCost calculates cost using paper formula
 func (s *Scaler) calculateCost(node *NodeState) float64 {
 	switch node.State {
 	case StateInactive:
@@ -106,7 +106,7 @@ func (s *Scaler) AutoScaling() {
 	}
 	defer s.tryMu.Unlock()
 
-	//1. 检查当前状态
+	//1. Check current state
 	s.scalerDump(pre+"-before-check-state", s.logger)
 
 	node := s.Node
@@ -138,14 +138,14 @@ func (s *Scaler) AutoScaling() {
 		s.logger.Warn("Unhandled default case", slog.String("pre", pre))
 	}
 
-	// 2. 计算当前扰动量 P 和波动值 Z and delta
+	// 2. Calculate current perturbation P, volatility Z, and delta
 	node.Perturbation = s.calculatePerturbation(pre)
 	node.Accumulation = s.calculateVolatilityAccumulation()
 	delta := s.calculateDelta(s.Node)
 	s.scalerDump(pre+"-after-calculate-delta", s.logger)
 	s.logger.Info("Calculate delta", slog.String("pre", pre), slog.Float64("delta", delta))
 
-	// 3. scaling
+	// 3. Perform scaling
 	if delta < 0 {
 		switch s.getState() {
 		case StateInactive:
@@ -188,7 +188,7 @@ func (s *Scaler) AutoScaling() {
 		return
 	}
 
-	// 如果没有触发扩容，根据当前状态处理
+	// If scaling not triggered, handle based on current state
 	switch s.getState() {
 	case StateDormant, StatePermanent:
 		s.logger.Info("Node is dormant or permanent, retention is not available", slog.String("pre", pre))
@@ -278,7 +278,7 @@ func (s *Scaler) triggerRelease(vm_ VM, pre string) bool {
 		s.logger.Error("DeleteVM failed", slog.String("pre", pre), slog.Any("err", err))
 	}
 
-	//update envoy 配置
+	// Update envoy configuration
 	if _, err := sendAddTargetIpsRequest([]em.EnvoyTargetAddr{{IP: vm.PublicIP, Port: 8095}},
 		ActionDelVM, pre, logger); err != nil {
 		s.logger.Error("SendAddTargetIpsRequest failed", slog.String("pre", pre),
@@ -295,13 +295,13 @@ func (s *Scaler) calculateRetention(pre string) (time.Time, NodeStatus) {
 
 	now := s.now()
 	var activePotent float64
-	retDecay := s.Config.RetentionDecay // 衰减窗口，如 10min
+	retDecay := s.Config.RetentionDecay // Decay window, e.g., 10min
 
 	validHistory := make([]ScaleEvent, 0)
 	for _, evt := range s.Node.ScaleHistory {
 		delta := now.Sub(evt.Time)
 		if delta > retDecay {
-			continue // 超过衰减窗口，丢弃
+			continue // Beyond decay window, discard
 		}
 		validHistory = append(validHistory, evt)
 		weight := expDecay(delta, retDecay)
@@ -309,13 +309,13 @@ func (s *Scaler) calculateRetention(pre string) (time.Time, NodeStatus) {
 	}
 	s.Node.ScaleHistory = validHistory
 
-	// 配置参数
+	// Configuration parameters
 	baseRetention := s.Config.BaseRetentionTime
 	amplifier := s.Config.RetentionAmplifier
 	permanentThreshold := s.Config.PermanentThreshold
 	permanentDuration := s.Config.PermanentDuration
 
-	// 公式：额外时间 = amplifier * activePotent (秒)
+	// Formula: extra time = amplifier * activePotent (seconds)
 	extraRetention := time.Duration(amplifier*activePotent) * time.Second
 	totalRetention := baseRetention + extraRetention
 
@@ -329,7 +329,7 @@ func (s *Scaler) calculateRetention(pre string) (time.Time, NodeStatus) {
 	return now.Add(totalRetention), StateEnd
 }
 
-// 指数衰减函数
+// Exponential decay function
 func expDecay(delta time.Duration, tau time.Duration) float64 {
 	deltaSec := delta.Seconds()
 	tauSec := tau.Seconds()
@@ -338,7 +338,7 @@ func expDecay(delta time.Duration, tau time.Duration) float64 {
 
 func setHealthState(apiHost, setState, pre string, logger *slog.Logger) bool {
 
-	apiURL := fmt.Sprintf("http://%s:8095/healthStateChange", apiHost) // 使用传入的 apiHost
+	apiURL := fmt.Sprintf("http://%s:8095/healthStateChange", apiHost) // Use the passed apiHost
 	params := url.Values{}
 	params.Add("set", setState)
 
@@ -362,7 +362,7 @@ func setHealthState(apiHost, setState, pre string, logger *slog.Logger) bool {
 	return true
 }
 
-// sendRequest 向指定的 API 路由发送请求
+// sendAddTargetIpsRequest sends request to specified API route
 func sendAddTargetIpsRequest(targetIps []em.EnvoyTargetAddr,
 	action, pre string, logger *slog.Logger) (*em.APICommonResp, error) {
 
@@ -405,7 +405,7 @@ func (s *Scaler) createVM(ctx context.Context, pre string, logger *slog.Logger) 
 
 	var password string
 
-	// 1 creating
+	// 1. Creating VM
 	if instance, err := s.Interface.Operate.CreateVM(ctx, vmName, pre, logger); err != nil {
 		return VM{}, err
 	} else if instance != nil {
@@ -424,7 +424,7 @@ func (s *Scaler) createVM(ctx context.Context, pre string, logger *slog.Logger) 
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
 
-	//2 checking
+	//2. Checking for public IP
 	for {
 		select {
 		case <-ctx.Done():

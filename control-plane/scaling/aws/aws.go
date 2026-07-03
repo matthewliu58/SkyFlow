@@ -25,49 +25,49 @@ const (
 )
 
 type AWSConfig struct {
-	Region       string `json:"region"`       // AWS区域（如 us-east-1）
+	Region       string `json:"region"`       // AWS region (e.g., us-east-1)
 	AccessKey    string `json:"accessKey"`    // AWS Access Key ID
 	SecretKey    string `json:"secretKey"`    // AWS Secret Access Key
-	InstanceType string `json:"instanceType"` // 实例类型（可选，默认t2.micro）
-	//SSHKeyName   string `json:"sshKeyName"`   // AWS EC2密钥对名称（提前在控制台创建）
+	InstanceType string `json:"instanceType"` // Instance type (optional, default t2.micro)
+	//SSHKeyName   string `json:"sshKeyName"`   // AWS EC2 key pair name (create in console beforehand)
 }
 
 type ScalingOperate struct {
-	region       string             // AWS区域
+	region       string             // AWS region
 	accessKey    string             // Access Key ID
 	secretKey    string             // Secret Access Key
-	instanceType types.InstanceType // 实例类型
-	sshKeyName   string             // SSH密钥对名称
-	amiID        string             // 镜像ID
-	volumeSize   int32              // 磁盘大小
-	ec2Client    *ec2.Client        // EC2客户端
+	instanceType types.InstanceType // Instance type
+	sshKeyName   string             // SSH key pair name
+	amiID        string             // Image ID
+	volumeSize   int32              // Disk size
+	ec2Client    *ec2.Client        // EC2 client
 }
 
-// CreateVM 创建AWS EC2实例（实现OperateInterface接口）
+// CreateVM creates AWS EC2 instance (implements OperateInterface)
 func (as *ScalingOperate) CreateVM(
 	ctx context.Context,
 	vmName string,
 	pre string,
 	logger *slog.Logger,
 ) (interface{}, error) {
-	// 初始化EC2客户端
+	// Initialize EC2 client
 	if as.ec2Client == nil {
 		client, err := as.initEC2Client(ctx)
 		if err != nil {
-			logger.Error("初始化AWS EC2客户端失败", slog.String("pre", pre), "error", err)
+			logger.Error("Failed to initialize AWS EC2 client", slog.String("pre", pre), "error", err)
 			return nil, err
 		}
 		as.ec2Client = client
 	}
 
-	// 构建创建实例请求
+	// Build create instance request
 	input := &ec2.RunInstancesInput{
-		// 基础配置
+		// Basic configuration
 		ImageId:      aws.String(as.amiID),
 		InstanceType: as.instanceType,
 		MinCount:     aws.Int32(1),
 		MaxCount:     aws.Int32(1),
-		// 磁盘配置
+		// Disk configuration
 		BlockDeviceMappings: []types.BlockDeviceMapping{
 			{
 				DeviceName: aws.String("/dev/sda1"),
@@ -78,18 +78,18 @@ func (as *ScalingOperate) CreateVM(
 				},
 			},
 		},
-		// SSH密钥对
+		// SSH key pair
 		KeyName: aws.String(as.sshKeyName),
-		// 网络配置：分配公网IP
+		// Network configuration: assign public IP
 		NetworkInterfaces: []types.InstanceNetworkInterfaceSpecification{
 			{
 				AssociatePublicIpAddress: aws.Bool(true),
 				DeviceIndex:              aws.Int32(0),
-				Groups:                   []string{}, // 使用默认安全组
-				SubnetId:                 nil,        // 使用默认子网
+				Groups:                   []string{}, // Use default security group
+				SubnetId:                 nil,        // Use default subnet
 			},
 		},
-		// 标签：设置实例名称
+		// Tags: set instance name
 		TagSpecifications: []types.TagSpecification{
 			{
 				ResourceType: types.ResourceTypeInstance,
@@ -103,15 +103,15 @@ func (as *ScalingOperate) CreateVM(
 		},
 	}
 
-	// 发送创建请求
+	// Send create request
 	result, err := as.ec2Client.RunInstances(ctx, input)
 	if err != nil {
-		// 解析AWS错误
+		// Parse AWS error
 		var apiErr smithy.APIError
 		if errors.As(err, &apiErr) {
-			err = fmt.Errorf("AWS API错误: %s - %s", apiErr.ErrorCode(), apiErr.ErrorMessage())
+			err = fmt.Errorf("AWS API error: %s - %s", apiErr.ErrorCode(), apiErr.ErrorMessage())
 		}
-		logger.Error("创建AWS EC2实例失败",
+		logger.Error("Failed to create AWS EC2 instance",
 			slog.String("pre", pre),
 			slog.String("vmName", vmName),
 			slog.String("region", as.region),
@@ -119,9 +119,9 @@ func (as *ScalingOperate) CreateVM(
 		return nil, err
 	}
 
-	// 获取实例ID
+	// Get instance ID
 	instanceID := aws.ToString(result.Instances[0].InstanceId)
-	logger.Info("AWS EC2实例创建成功",
+	logger.Info("AWS EC2 instance created successfully",
 		slog.String("pre", pre),
 		slog.String("vmName", vmName),
 		slog.String("instanceID", instanceID),
@@ -131,37 +131,37 @@ func (as *ScalingOperate) CreateVM(
 	return instanceID, nil
 }
 
-// GetVMPublicIP 获取AWS EC2实例公网IP（实现OperateInterface接口）
-// 注意：vmName参数传入实例ID（对齐Vultr逻辑）
+// GetVMPublicIP gets AWS EC2 instance public IP (implements OperateInterface)
+// Note: vmName parameter passes instance ID (aligned with Vultr logic)
 func (as *ScalingOperate) GetVMPublicIP(
 	ctx context.Context,
-	vmName string, // 实际传入instanceID
+	vmName string, // Actually passes instanceID
 	pre string,
 	logger *slog.Logger,
 ) (string, error) {
-	// 初始化EC2客户端
+	// Initialize EC2 client
 	if as.ec2Client == nil {
 		client, err := as.initEC2Client(ctx)
 		if err != nil {
-			logger.Error("初始化AWS EC2客户端失败", slog.String("pre", pre), "error", err)
+			logger.Error("Failed to initialize AWS EC2 client", slog.String("pre", pre), "error", err)
 			return "", err
 		}
 		as.ec2Client = client
 	}
 
-	// 构建查询实例请求
+	// Build query instance request
 	input := &ec2.DescribeInstancesInput{
 		InstanceIds: []string{vmName}, // vmName = instanceID
 	}
 
-	// 发送查询请求
+	// Send query request
 	result, err := as.ec2Client.DescribeInstances(ctx, input)
 	if err != nil {
 		var apiErr smithy.APIError
 		if errors.As(err, &apiErr) {
-			err = fmt.Errorf("AWS API错误: %s - %s", apiErr.ErrorCode(), apiErr.ErrorMessage())
+			err = fmt.Errorf("AWS API error: %s - %s", apiErr.ErrorCode(), apiErr.ErrorMessage())
 		}
-		logger.Error("查询AWS EC2实例失败",
+		logger.Error("Failed to query AWS EC2 instance",
 			slog.String("pre", pre),
 			slog.String("instanceID", vmName),
 			slog.String("region", as.region),
@@ -169,18 +169,18 @@ func (as *ScalingOperate) GetVMPublicIP(
 		return "", err
 	}
 
-	// 解析公网IP
+	// Parse public IP
 	if len(result.Reservations) == 0 || len(result.Reservations[0].Instances) == 0 {
-		return "", fmt.Errorf("实例ID %s 不存在", vmName)
+		return "", fmt.Errorf("instance ID %s does not exist", vmName)
 	}
 	instance := result.Reservations[0].Instances[0]
 	publicIP := aws.ToString(instance.PublicIpAddress)
 
 	if publicIP == "" {
-		return "", fmt.Errorf("实例 %s 未分配公网IP", vmName)
+		return "", fmt.Errorf("instance %s has no public IP assigned", vmName)
 	}
 
-	logger.Info("获取AWS EC2实例公网IP",
+	logger.Info("Retrieved AWS EC2 instance public IP",
 		slog.String("pre", pre),
 		slog.String("instanceID", vmName),
 		slog.String("ip", publicIP),
@@ -190,37 +190,37 @@ func (as *ScalingOperate) GetVMPublicIP(
 	return publicIP, nil
 }
 
-// DeleteVM 删除AWS EC2实例（实现OperateInterface接口）
-// 注意：vmName参数传入实例ID
+// DeleteVM deletes AWS EC2 instance (implements OperateInterface)
+// Note: vmName parameter passes instance ID
 func (as *ScalingOperate) DeleteVM(
 	ctx context.Context,
-	vmName string, // 实际传入instanceID
+	vmName string, // Actually passes instanceID
 	pre string,
 	logger *slog.Logger,
 ) error {
-	// 初始化EC2客户端
+	// Initialize EC2 client
 	if as.ec2Client == nil {
 		client, err := as.initEC2Client(ctx)
 		if err != nil {
-			logger.Error("初始化AWS EC2客户端失败", slog.String("pre", pre), "error", err)
+			logger.Error("Failed to initialize AWS EC2 client", slog.String("pre", pre), "error", err)
 			return err
 		}
 		as.ec2Client = client
 	}
 
-	// 构建删除实例请求
+	// Build delete instance request
 	input := &ec2.TerminateInstancesInput{
 		InstanceIds: []string{vmName}, // vmName = instanceID
 	}
 
-	// 发送删除请求
+	// Send delete request
 	result, err := as.ec2Client.TerminateInstances(ctx, input)
 	if err != nil {
 		var apiErr smithy.APIError
 		if errors.As(err, &apiErr) {
-			err = fmt.Errorf("AWS API错误: %s - %s", apiErr.ErrorCode(), apiErr.ErrorMessage())
+			err = fmt.Errorf("AWS API error: %s - %s", apiErr.ErrorCode(), apiErr.ErrorMessage())
 		}
-		logger.Error("删除AWS EC2实例失败",
+		logger.Error("Failed to delete AWS EC2 instance",
 			slog.String("pre", pre),
 			slog.String("instanceID", vmName),
 			slog.String("region", as.region),
@@ -228,10 +228,10 @@ func (as *ScalingOperate) DeleteVM(
 		return err
 	}
 
-	// 解析删除状态
+	// Parse deletion status
 	if len(result.TerminatingInstances) > 0 {
 		instance := result.TerminatingInstances[0]
-		logger.Info("AWS EC2实例删除成功",
+		logger.Info("AWS EC2 instance deleted successfully",
 			slog.String("pre", pre),
 			slog.String("instanceID", aws.ToString(instance.InstanceId)),
 			slog.String("previousStatus", string(instance.PreviousState.Name)),
@@ -242,26 +242,26 @@ func (as *ScalingOperate) DeleteVM(
 	return nil
 }
 
-// initEC2Client 初始化EC2客户端
+// initEC2Client initializes EC2 client
 func (as *ScalingOperate) initEC2Client(ctx context.Context) (*ec2.Client, error) {
 
-	// 1. 自定义HTTP客户端（纯Go标准库，无任何SDK中间件，绝对稳定）
+	// 1. Custom HTTP client (pure Go standard library, no SDK middleware, absolutely stable)
 	httpClient := &http.Client{
-		Timeout: 1 * time.Minute, // 全局超时：包含连接、TLS、读取、响应的所有阶段
-		Transport: &http.Transport{ // 细分超时（可选，进一步保障稳定性）
+		Timeout: 1 * time.Minute, // Global timeout: covers connection, TLS, read, and response phases
+		Transport: &http.Transport{ // Fine-grained timeouts (optional, further ensures stability)
 			DialContext: (&net.Dialer{
-				Timeout:   15 * time.Second, // TCP连接超时
+				Timeout:   15 * time.Second, // TCP connection timeout
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
-			TLSHandshakeTimeout:   10 * time.Second, // TLS握手超时
-			ResponseHeaderTimeout: 10 * time.Second, // 响应头超时
+			TLSHandshakeTimeout:   10 * time.Second, // TLS handshake timeout
+			ResponseHeaderTimeout: 10 * time.Second, // Response header timeout
 		},
 	}
 
-	// 2. 构建AWS配置（只保留「必须项」，移除所有可选易出错配置）
+	// 2. Build AWS config (keep only "must-have" items, remove all optional error-prone configs)
 	cfg, err := config.LoadDefaultConfig(ctx,
-		config.WithRegion(as.region), // 区域（必须）
-		// 凭证配置（必须）
+		config.WithRegion(as.region), // Region (required)
+		// Credentials config (required)
 		config.WithCredentialsProvider(aws.CredentialsProviderFunc(func(ctx context.Context) (aws.Credentials, error) {
 			return aws.Credentials{
 				AccessKeyID:     as.accessKey,
@@ -269,33 +269,33 @@ func (as *ScalingOperate) initEC2Client(ctx context.Context) (*ec2.Client, error
 				Source:          "custom-config",
 			}, nil
 		})),
-		// HTTP客户端（带超时，核心）
+		// HTTP client (with timeout, core)
 		config.WithHTTPClient(httpClient),
 	)
 	if err != nil {
-		return nil, fmt.Errorf("加载AWS配置失败: %w", err)
+		return nil, fmt.Errorf("failed to load AWS config: %w", err)
 	}
 
-	// 3. 创建EC2客户端（极简版，SDK默认配置）
+	// 3. Create EC2 client (minimal version, SDK default config)
 	ec2Client := ec2.NewFromConfig(cfg)
 
 	return ec2Client, nil
 }
 
-// NewScalingOperate 初始化AWS操作结构体（对齐GCP/Vultr的NewScalingOperate）
+// NewScalingOperate initializes AWS operation struct (aligned with GCP/Vultr's NewScalingOperate)
 func NewScalingOperate(
 	awsCfg *AWSConfig,
-	sshKey string, // 兼容GCP的sshKey入参（AWS用配置中的SSHKeyName）
+	sshKey string, // Compatible with GCP's sshKey parameter (AWS uses SSHKeyName from config)
 	pre string,
 	logger *slog.Logger,
 ) *ScalingOperate {
-	// 解析实例类型（默认t2.micro）
+	// Parse instance type (default t2.micro)
 	instanceType := DefaultInstanceType
 	if awsCfg.InstanceType != "" {
 		instanceType = types.InstanceType(awsCfg.InstanceType)
 	}
 
-	// 初始化操作结构体
+	// Initialize operation struct
 	so := &ScalingOperate{
 		region:       awsCfg.Region,
 		accessKey:    awsCfg.AccessKey,
@@ -304,7 +304,7 @@ func NewScalingOperate(
 		sshKeyName:   sshKey,
 		amiID:        Debian12AmiID,
 		volumeSize:   DefaultVolumeSize,
-		ec2Client:    nil, // 延迟初始化客户端
+		ec2Client:    nil, // Lazy initialization of client
 	}
 
 	logger.Info("NewAWSScalingOperate", slog.String("pre", pre), slog.Any("ScalingOperate", *so))
@@ -313,26 +313,26 @@ func NewScalingOperate(
 
 func ExtractAWSFromInterface(data string) (*AWSConfig, error) {
 	if data == "" {
-		return nil, errors.New("输入的JSON字符串为空")
+		return nil, errors.New("input JSON string is empty")
 	}
 
 	config := &AWSConfig{}
 	if err := json.Unmarshal([]byte(data), config); err != nil {
-		return nil, fmt.Errorf("解析AWS配置失败: %w", err)
+		return nil, fmt.Errorf("failed to parse AWS config: %w", err)
 	}
 
-	// 基础校验
+	// Basic validation
 	if config.Region == "" {
-		return nil, errors.New("AWS Region不能为空")
+		return nil, errors.New("AWS Region cannot be empty")
 	}
 	if config.AccessKey == "" {
-		return nil, errors.New("AWS AccessKey不能为空")
+		return nil, errors.New("AWS AccessKey cannot be empty")
 	}
 	if config.SecretKey == "" {
-		return nil, errors.New("AWS SecretKey不能为空")
+		return nil, errors.New("AWS SecretKey cannot be empty")
 	}
 	//if config.SSHKeyName == "" {
-	//	return nil, errors.New("AWS SSHKeyName不能为空")
+	//	return nil, errors.New("AWS SSHKeyName cannot be empty")
 	//}
 
 	return config, nil

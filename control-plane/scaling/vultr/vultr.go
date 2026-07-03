@@ -20,9 +20,9 @@ const (
 )
 
 type Config struct {
-	APIKey string `json:"apiKey"` // Vultr API
-	Region string `json:"region"` // "ewr"
-	//Plan   string `json:"plan"`   // "vc2-1c-2gb"
+	APIKey string `json:"apiKey"` // Vultr API key
+	Region string `json:"region"` // e.g., "ewr"
+	//Plan   string `json:"plan"`   // e.g., "vc2-1c-2gb"
 	//SSHKeys string `json:"sshKeys"`
 }
 
@@ -67,11 +67,11 @@ func ExtractVultrFromInterface(data string) (*Config, error) {
 }
 
 type ScalingOperate struct {
-	apiKey string // Vultr API
-	region string // region
-	plan   string // specification
+	apiKey string // Vultr API key
+	region string // Region
+	plan   string // Instance plan/specification
 	//sshKeys []string //
-	osID    int // os
+	osID    int // OS ID
 	timeout time.Duration
 }
 
@@ -87,8 +87,8 @@ type createInstanceReq struct {
 type CreateInstanceResp struct {
 	Instance struct {
 		ID              string `json:"id"`
-		MainIP          string `json:"main_ip"`          // 机器IP
-		DefaultPassword string `json:"default_password"` // 密码
+		MainIP          string `json:"main_ip"`          // Machine IP
+		DefaultPassword string `json:"default_password"` // Password
 	} `json:"instance"`
 }
 
@@ -160,7 +160,7 @@ func (vc *ScalingOperate) CreateVM(ctx context.Context, vmName string, pre strin
 
 func (vc *ScalingOperate) GetVMPublicIP(ctx context.Context, vmName string, pre string, logger *slog.Logger) (string, error) {
 
-	// Vultr API通过instanceID查询，因此vmName参数实际传入instanceID
+	// Vultr API queries by instanceID, so vmName parameter actually passes instanceID
 	instanceID := vmName
 
 	req, err := http.NewRequestWithContext(

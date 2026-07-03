@@ -34,34 +34,34 @@ const (
 	ActionDelVM   = "del"
 )
 
-// ScaleConfig 定义弹性伸缩相关参数
+// ScaleConfig defines auto-scaling related parameters
 type ScaleConfig struct {
-	VolatilityWeight    float64       `json:"volatility_weight"` // 队列与波动相关
+	VolatilityWeight    float64       `json:"volatility_weight"` // Queue and volatility related
 	QueueWeight         float64       `json:"queue_weight"`
 	DecayFactor         float64       `json:"decay_factor"`
 	VolatilityThreshold float64       `json:"volatility_threshold"`
-	CostWeight          float64       `json:"cost_weight"`        // DPP 控制参数
-	ScalingCostFixed    float64       `json:"scaling_cost_fixed"` // 成本相关
+	CostWeight          float64       `json:"cost_weight"`        // DPP control parameter
+	ScalingCostFixed    float64       `json:"scaling_cost_fixed"` // Cost related
 	ScalingCostVariable float64       `json:"scaling_cost_variable"`
 	ScalingRatio        float64       `json:"scaling_ratio"`
 	RetentionAmplifier  float64       `json:"retention_amplifier"`
-	BaseRetentionTime   time.Duration `json:"base_retention_time"` // 保留机制
+	BaseRetentionTime   time.Duration `json:"base_retention_time"` // Retention mechanism
 	RetentionDecay      time.Duration `json:"retention_decay"`
 	PermanentThreshold  time.Duration `json:"permanent_threshold"`
 	PermanentDuration   time.Duration `json:"permanent_duration"`
-	TickerInterval      time.Duration `json:"ticker_interval"` // 定时任务
+	TickerInterval      time.Duration `json:"ticker_interval"` // Periodic task
 }
 
-// NodeState 表示每个节点的弹性伸缩状态
+// NodeState represents the auto-scaling state of each node
 type NodeState struct {
 	ID              string           `json:"id"`
 	State           NodeStatus       `json:"state"`
 	Perturbation    float64          `json:"perturbation"` //perturbation
 	Accumulation    float64          `json:"accumulation"` //volatility accumulation
 	RetainTime      time.Time        `json:"retain_time"`
-	ScaledVMs       []VM             `json:"scaled_vms"` //目前只能单个轮次转动这个状态机
+	ScaledVMs       []VM             `json:"scaled_vms"` //Currently only supports single round state machine rotation
 	ScaleHistory    []ScaleEvent     `json:"scale_history"`
-	VolatilityQueue *util.FixedQueue `json:"volatility_queue"` // 波动队列（只暴露 snapshot）
+	VolatilityQueue *util.FixedQueue `json:"volatility_queue"` // Volatility queue (only snapshot exposed)
 }
 
 type ScaleEvent struct {
@@ -87,13 +87,13 @@ type ScalerOverride struct {
 
 type Scaler struct {
 	Interface    VMScalingInterfaces
-	Config       *ScaleConfig    `json:"config"`             // 配置
-	Node         *NodeState      `json:"node"`               // 单节点状态
-	Override     *ScalerOverride `json:"override,omitempty"` // ====== 测试 / 模拟用 ======
+	Config       *ScaleConfig    `json:"config"`             // Configuration
+	Node         *NodeState      `json:"node"`               // Single node state
+	Override     *ScalerOverride `json:"override,omitempty"` // ====== For testing / simulation ======
 	ManualAction string
-	stopChan     chan struct{} // 定时任务停止通道
-	tryMu        TryMutex      // 读写锁，保护 node 状态并发访问
-	logger       *slog.Logger  //日志
+	stopChan     chan struct{} // Periodic task stop channel
+	tryMu        TryMutex      // Try-lock mutex to protect concurrent node state access
+	logger       *slog.Logger  // Logger
 }
 
 type TryMutex struct {
@@ -103,7 +103,7 @@ type TryMutex struct {
 
 func (m *TryMutex) TryLock() bool {
 	if !atomic.CompareAndSwapInt32(&m.locked, 0, 1) {
-		// 已经被锁住，直接返回 false
+		// Already locked, return false immediately
 		return false
 	}
 	m.mu.Lock()
@@ -115,41 +115,41 @@ func (m *TryMutex) Unlock() {
 	m.mu.Unlock()
 }
 
-// NewDefaultScaleConfig 返回带默认值的 ScaleConfig
+// NewDefaultScaleConfig returns ScaleConfig with default values
 func NewDefaultScaleConfig() *ScaleConfig {
 	return &ScaleConfig{
-		VolatilityWeight:    1.0, // 队列与波动相关
+		VolatilityWeight:    1.0, // Queue and volatility related
 		QueueWeight:         1.0,
 		DecayFactor:         0.8,
-		VolatilityThreshold: 0.6, // 小波动忽略
-		CostWeight:          0.1, // 默认成本敏感度	// DPP 控制参数
-		ScalingCostFixed:    1.0, // 举例// 成本相关
+		VolatilityThreshold: 0.6, // Ignore small fluctuations
+		CostWeight:          0.1, // Default cost sensitivity // DPP control parameter
+		ScalingCostFixed:    1.0, // Example // Cost related
 		ScalingCostVariable: 1.0,
-		ScalingRatio:        0.1, // 默认扩容 1 台
+		ScalingRatio:        0.1, // Default scale up 1 instance
 		RetentionAmplifier:  400.0,
-		BaseRetentionTime:   10 * time.Minute, // 保留机制
+		BaseRetentionTime:   10 * time.Minute, // Retention mechanism
 		RetentionDecay:      10 * time.Minute,
 		PermanentThreshold:  40 * time.Minute,
 		PermanentDuration:   120 * time.Minute,
-		TickerInterval:      30 * time.Second, // 定时任务
+		TickerInterval:      30 * time.Second, // Periodic task
 	}
 }
 
-// NewNodeState 初始化单个节点状态
+// NewNodeState initializes a single node state
 func NewNodeState(id string, queue *util.FixedQueue) *NodeState {
 	return &NodeState{
 		ID:              id,
-		Perturbation:    0, // 当前扰动 perturbation
+		Perturbation:    0, // Current perturbation
 		Accumulation:    0, // volatility accumulation
 		State:           StateInactive,
-		RetainTime:      time.Time{}, // 保持时间
-		ScaledVMs:       []VM{},      //目前只能单个轮次转动这个状态机
+		RetainTime:      time.Time{}, // Retention time
+		ScaledVMs:       []VM{},      //Currently only supports single round state machine rotation
 		ScaleHistory:    []ScaleEvent{},
 		VolatilityQueue: queue,
 	}
 }
 
-// NewScaler 初始化 Scaler 控制器
+// NewScaler initializes the Scaler controller
 func NewScaler(nodeID string, config *ScaleConfig, queue *util.FixedQueue, pre string, logger *slog.Logger) *Scaler {
 
 	logger.Info("NewScaler", slog.String("pre", pre), slog.String("nodeID", nodeID), slog.Any("config", config))
