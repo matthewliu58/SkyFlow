@@ -2,24 +2,25 @@ package util
 
 import (
 	"fmt"
-	"gopkg.in/yaml.v3"
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"gopkg.in/yaml.v3"
 )
 
 var Config_ *Config
 
-// Config 代表整个配置文件的结构
+// Config represents the entire configuration file structure
 type Config struct {
-	//Name       string   `yaml:"name"`         // 当前节点名字
-	EnvoyPathBase string        `yaml:"envoy_path_base"` // Envoy 可执行文件路径（基础路径）
-	EnvoyPath     string        `yaml:"envoy_path"`      // Envoy 可执行文件路径
+	//Name       string   `yaml:"name"`         // Current node name
+	EnvoyPathBase string        `yaml:"envoy_path_base"` // Envoy executable path (base path)
+	EnvoyPath     string        `yaml:"envoy_path"`      // Envoy executable path
 	EnvoyLog      string        `yaml:"envoy_log"`
 	EnvoyConfig   string        `yaml:"envoy_config"`
-	ServerList    []string      `yaml:"server_list"` // Etcd 集群所有节点的地址
-	ServerIP      string        `yaml:"server_ip"`   // 当前节点 IP
-	DataDir       string        `yaml:"data_dir"`    // Etcd 数据目录
+	ServerList    []string      `yaml:"server_list"` // Addresses of all Etcd cluster nodes
+	ServerIP      string        `yaml:"server_ip"`   // Current node IP
+	DataDir       string        `yaml:"data_dir"`    // Etcd data directory
 	Scaling       ScalingConfig `yaml:"scaling"`
 	Node          NodeConfig    `yaml:"node"`
 	Proxy         ProxyConfig   `yaml:"proxy"`
@@ -42,47 +43,47 @@ type ProxyConfig struct {
 	IPs []string `yaml:"ips"`
 }
 
-// NodeConfig 对应 node 配置
+// NodeConfig corresponds to node configuration
 type NodeConfig struct {
 	Provider  string `yaml:"provider"`  // gcp | aws | azure | vultr | digitalocean | onprem
-	Continent string `yaml:"continent"` // 仅用于 bandwidth / cost 查询
-	Country   string `yaml:"country"`   // 可选，用于日志/可解释性
-	City      string `yaml:"city"`      // 可选，用于日志/可解释性
-	IP        NodeIP `yaml:"ip"`        // 内外网 IP
+	Continent string `yaml:"continent"` // Used only for bandwidth/cost queries
+	Country   string `yaml:"country"`   // Optional, for logging/interpretability
+	City      string `yaml:"city"`      // Optional, for logging/interpretability
+	IP        NodeIP `yaml:"ip"`        // Internal/external IP
 }
 
-// NodeIP 内外网 IP
+// NodeIP internal/external IP
 type NodeIP struct {
-	Private string `yaml:"private"` // 内网 IP
-	Public  string `yaml:"public"`  // 公网 IP（可选）
+	Private string `yaml:"private"` // Internal IP
+	Public  string `yaml:"public"`  // External IP (optional)
 }
 
-// ReadYamlConfig 读取同层级的config.yaml配置
+// ReadYamlConfig reads config.yaml from the same directory
 func ReadYamlConfig(logger *slog.Logger) (*Config, error) {
-	// 1. 获取当前可执行文件所在目录（确保和config.yaml同层级）
+	// 1. Get current executable directory (ensure same level as config.yaml)
 	exePath, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("获取程序路径失败: %w", err)
+		return nil, fmt.Errorf("failed to get executable path: %w", err)
 	}
-	exeDir := filepath.Dir(exePath)                    // 程序所在目录
-	configPath := filepath.Join(exeDir, "config.yaml") // 拼接同层级的config.yaml路径
+	exeDir := filepath.Dir(exePath)                    // Executable directory
+	configPath := filepath.Join(exeDir, "config.yaml") // Join path to config.yaml at the same level
 
-	// 2. 校验配置文件是否存在
+	// 2. Check if config file exists
 	if _, err := os.Stat(configPath); os.IsNotExist(err) {
-		return nil, fmt.Errorf("配置文件不存在: %s（请确保config.yaml和程序同目录）", configPath)
+		return nil, fmt.Errorf("config file does not exist: %s (ensure config.yaml is in the same directory)", configPath)
 	}
 
-	// 3. 读取配置文件内容
+	// 3. Read config file content
 	content, err := os.ReadFile(configPath)
 	if err != nil {
-		return nil, fmt.Errorf("读取配置文件失败: %w", err)
+		return nil, fmt.Errorf("failed to read config file: %w", err)
 	} else {
-		logger.Info("读取配置文件成功", "path", configPath)
+		logger.Info("config file read successfully", "path", configPath)
 	}
-	// 4. 解析yaml到结构体
+	// 4. Parse yaml into struct
 	var config Config
 	if err := yaml.Unmarshal(content, &config); err != nil {
-		return nil, fmt.Errorf("解析yaml失败: %w", err)
+		return nil, fmt.Errorf("failed to parse yaml: %w", err)
 	}
 
 	return &config, nil

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 )
 
-// 全局模型变量
+// Global model variable
 var bandwidthModel *BandwidthCostModel
 
 const (
@@ -22,41 +22,41 @@ type BandwidthCostModel struct {
 	Providers  map[string]map[string]float64 `json:"providers"`
 }
 
-// LoadBandwidthCost 初始化全局变量 bandwidthModel，同时打日志
+// LoadBandwidthCost initializes global bandwidthModel and logs
 func LoadBandwidthCost(logger *slog.Logger) error {
 	exePath, err := os.Executable()
 	if err != nil {
-		logger.Error("获取程序路径失败", "err", err)
-		return fmt.Errorf("获取程序路径失败: %w", err)
+		logger.Error("failed to get executable path", "err", err)
+		return fmt.Errorf("failed to get executable path: %w", err)
 	}
 
 	exeDir := filepath.Dir(exePath)
 	costFile := filepath.Join(exeDir, bandwidthPricing)
-	logger.Info("加载带宽价格文件", "file", costFile)
+	logger.Info("loading bandwidth price file", "file", costFile)
 
 	data, err := os.ReadFile(costFile)
 	if err != nil {
-		logger.Error("读取 bandwidth cost 文件失败", "err", err)
-		return fmt.Errorf("读取 bandwidth cost 文件失败: %w", err)
+		logger.Error("failed to read bandwidth cost file", "err", err)
+		return fmt.Errorf("failed to read bandwidth cost file: %w", err)
 	}
 
 	var model BandwidthCostModel
 	if err := json.Unmarshal(data, &model); err != nil {
-		logger.Error("解析 bandwidth cost JSON 失败", "err", err)
-		return fmt.Errorf("解析 bandwidth cost JSON 失败: %w", err)
+		logger.Error("failed to parse bandwidth cost JSON", "err", err)
+		return fmt.Errorf("failed to parse bandwidth cost JSON: %w", err)
 	}
 
 	bandwidthModel = &model
 	b, _ := json.Marshal(model)
-	logger.Info("带宽价格模型加载成功", "providers", b)
+	logger.Info("bandwidth price model loaded successfully", "providers", b)
 
 	return nil
 }
 
-// GetBandwidthPrice 使用全局变量 bandwidthModel，同时打日志
+// GetBandwidthPrice uses global bandwidthModel and logs
 func GetBandwidthPrice(provider, srcContinent, dstContinent string, logger *slog.Logger) (float64, error) {
 	if bandwidthModel == nil {
-		logger.Info("bandwidthModel 未初始化，开始加载")
+		logger.Info("bandwidthModel not initialized, loading now")
 		if err := LoadBandwidthCost(logger); err != nil {
 			return 0, err
 		}
@@ -92,20 +92,20 @@ func GetBandwidthPrice(provider, srcContinent, dstContinent string, logger *slog
 				price, found = providerMap["Any->Any"]
 			}
 		default:
-			logger.Error("不支持的 provider", "provider", provider)
-			return 0, fmt.Errorf("不支持的 provider: %s", provider)
+			logger.Error("unsupported provider", "provider", provider)
+			return 0, fmt.Errorf("unsupported provider: %s", provider)
 		}
 
 		if !found {
-			logger.Error("未找到匹配价格", "provider", provider, "src", srcContinent, "dst", dstContinent)
-			//给一个高价
-			return 0.2, fmt.Errorf("未找到匹配价格: %s %s->%s", provider, srcContinent, dstContinent)
+			logger.Error("no matching price found", "provider", provider, "src", srcContinent, "dst", dstContinent)
+			// Return a high price as fallback
+			return 0.2, fmt.Errorf("no matching price found: %s %s->%s", provider, srcContinent, dstContinent)
 		}
 
-		logger.Info("获取带宽价格", "provider", provider, "src", srcContinent, "dst", dstContinent, "price", price)
+		logger.Info("bandwidth price retrieved", "provider", provider, "src", srcContinent, "dst", dstContinent, "price", price)
 		return price, nil
 	}
 
-	logger.Error("provider 不存在", "provider", provider)
-	return 0.2, fmt.Errorf("provider 不存在: %s", provider)
+	logger.Error("provider does not exist", "provider", provider)
+	return 0.2, fmt.Errorf("provider does not exist: %s", provider)
 }

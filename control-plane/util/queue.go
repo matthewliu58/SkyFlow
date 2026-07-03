@@ -7,7 +7,7 @@ import (
 )
 
 // ----------------------- FixedQueue -----------------------
-// 线程安全固定大小队列，支持自动弹出最老元素
+// Thread-safe fixed-size queue with automatic oldest element eviction
 type FixedQueue struct {
 	list   *list.List
 	size   int
@@ -15,7 +15,7 @@ type FixedQueue struct {
 	logger *slog.Logger
 }
 
-// NewFixedQueue 创建固定大小队列
+// NewFixedQueue creates a fixed-size queue
 func NewFixedQueue(size int, logger *slog.Logger) *FixedQueue {
 	if size <= 0 {
 		panic("size must be greater than 0")
@@ -27,7 +27,7 @@ func NewFixedQueue(size int, logger *slog.Logger) *FixedQueue {
 	}
 }
 
-// Push 入队，如果满了会自动弹出最老的元素
+// Push enqueues element, evicts oldest if full
 func (q *FixedQueue) Push(value interface{}) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -38,7 +38,7 @@ func (q *FixedQueue) Push(value interface{}) {
 	q.list.PushBack(value)
 }
 
-// Pop 弹出最老的元素
+// Pop dequeues the oldest element
 func (q *FixedQueue) Pop() interface{} {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -61,14 +61,14 @@ func (q *FixedQueue) Latest() interface{} {
 	return q.list.Back().Value
 }
 
-// Len 返回队列当前长度
+// Len returns current queue length
 func (q *FixedQueue) Len() int {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	return q.list.Len()
 }
 
-// Print 打印队列内容
+// Print prints queue contents
 func (q *FixedQueue) Print(pre string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
@@ -78,7 +78,7 @@ func (q *FixedQueue) Print(pre string) {
 	}
 }
 
-// SnapshotLatestFirst 返回队列中所有元素的切片（按最新到最老顺序）
+// SnapshotLatestFirst returns slice of all elements (latest to oldest)
 func (q *FixedQueue) SnapshotLatestFirst() []interface{} {
 	q.mu.Lock()
 	defer q.mu.Unlock()
