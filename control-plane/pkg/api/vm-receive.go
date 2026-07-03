@@ -1,7 +1,7 @@
 package api
 
 import (
-	model "control-plane/receive-info"
+	model "control-plane/model"
 	"control-plane/util"
 	"log/slog"
 	"net/http"

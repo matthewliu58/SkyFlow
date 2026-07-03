@@ -1,7 +1,7 @@
 package storage
 
 import (
-	model "control-plane/receive-info"
+	model "control-plane/model"
 	"encoding/json"
 	"errors"
 	"fmt"

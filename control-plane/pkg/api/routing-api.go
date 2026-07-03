@@ -1,7 +1,7 @@
 package api
 
 import (
-	model "control-plane/receive-info"
+	model "control-plane/model"
 	"control-plane/routing"
 	"control-plane/util"
 	"github.com/gin-gonic/gin"

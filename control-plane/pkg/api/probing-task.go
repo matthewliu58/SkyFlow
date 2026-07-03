@@ -1,7 +1,7 @@
 package api
 
 import (
-	model "control-plane/receive-info"
+	model "control-plane/model"
 	"control-plane/storage"
 	"control-plane/sync/etcd-client"
 	"control-plane/util"
