@@ -26,33 +26,33 @@ var (
 	EnvoyLog  string
 )
 
-// EnvoyOperator Envoy操作器（适配matth目录）
+// EnvoyOperator Envoy operator (adapted for matth directory)
 type EnvoyOperator struct {
-	AdminAddr  string // 管理地址（固定为http://127.0.0.1:9901）
-	ConfigPath string // 配置文件路径（固定为/home/matth/envoy.yaml）
+	AdminAddr  string // Admin address (fixed as http://127.0.0.1:9901)
+	ConfigPath string // Config file path (fixed as /home/matth/envoy.yaml)
 	GlobalCfg  *EnvoyGlobalConfig
-	//flag       bool         //flag == flase 系统不能服务 8083没有ip
-	mu sync.RWMutex // 读写锁：读多写少场景更高效
+	//flag       bool         //flag == false: system cannot serve, 8083 has no IP
+	mu sync.RWMutex // Read-write lock: more efficient for read-heavy scenarios
 }
 
-// slogWriter 自定义Writer，解析Envoy日志真实级别后写入slog
+// slogWriter custom Writer that parses Envoy log real level and writes to slog
 type slogWriter struct {
 	logger *slog.Logger
-	stream string // 标记是stdout还是stderr（仅备用）
+	stream string // Flag for stdout or stderr (backup only)
 }
 
-// Write 实现io.Writer接口：解析真实级别，保留原始换行符
+// Write implements io.Writer interface: parse real level, preserve original newlines
 func (w *slogWriter) Write(p []byte) (n int, err error) {
-	// 1. 保留原始内容（包含换行符）
+	// 1. Preserve original content (including newlines)
 	content := string(p)
-	if strings.TrimSpace(content) == "" { // 过滤空行
+	if strings.TrimSpace(content) == "" { // Filter empty lines
 		return len(p), nil
 	}
 
-	// 2. 核心：解析Envoy日志的真实级别
+	// 2. Core: parse Envoy log real level
 	level, msg := parseEnvoyLogLevel(content)
 
-	// 3. 按真实级别写入slog，保留原始content
+	// 3. Write to slog by real level, preserve original content
 	switch level {
 	case slog.LevelDebug:
 		w.logger.DebugContext(context.Background(), "envoy_log", "stream", w.stream, "content", msg)
@@ -63,15 +63,15 @@ func (w *slogWriter) Write(p []byte) (n int, err error) {
 	case slog.LevelError:
 		w.logger.ErrorContext(context.Background(), "envoy_log", "stream", w.stream, "content", msg)
 	default:
-		// 无法识别的级别，按info输出
+		// Unrecognized level, output as info
 		w.logger.InfoContext(context.Background(), "envoy_log", "stream", w.stream, "content", msg)
 	}
 
 	return len(p), nil
 }
 
-// parseEnvoyLogLevel 解析Envoy日志的真实级别
-// Envoy日志格式：[2025-12-26 16:33:41.715][267487][info][main] xxxx
+// parseEnvoyLogLevel parses Envoy log real level
+// Envoy log format: [2025-12-26 16:33:41.715][267487][info][main] xxxx
 func parseEnvoyLogLevel(content string) (slog.Level, string) {
 	switch {
 	case strings.Contains(content, "[debug]"):
@@ -83,33 +83,33 @@ func parseEnvoyLogLevel(content string) (slog.Level, string) {
 	case strings.Contains(content, "[error]"):
 		return slog.LevelError, content
 	case strings.Contains(content, "[critical]"):
-		return slog.LevelError, content // critical归为error级别
+		return slog.LevelError, content // critical mapped to error level
 	default:
-		return slog.LevelInfo, content // 未知级别默认info
+		return slog.LevelInfo, content // unknown level defaults to info
 	}
 }
 
-// teeWriter 实现双输出：控制台 + slog（带缓冲但及时刷新）
+// teeWriter implements dual output: console + slog (buffered but flushed timely)
 type teeWriter struct {
-	console io.Writer     // 控制台输出（os.Stdout/os.Stderr）
-	slog    *bufio.Writer // slog缓冲Writer
+	console io.Writer     // Console output (os.Stdout/os.Stderr)
+	slog    *bufio.Writer // slog buffered Writer
 }
 
-// Write 实现io.Writer接口，核心：透传所有字节（含\n）+ 刷新缓冲
+// Write implements io.Writer interface, core: pass through all bytes (including \n) + flush buffer
 func (t *teeWriter) Write(p []byte) (n int, err error) {
-	// 第一步：写入控制台（保留原始换行符）
+	// Step 1: Write to console (preserve original newlines)
 	n, err = t.console.Write(p)
 	if err != nil {
 		return n, err
 	}
 
-	// 第二步：写入slog缓冲（包含\n）
+	// Step 2: Write to slog buffer (including \n)
 	_, err = t.slog.Write(p)
 	if err != nil {
 		return n, err
 	}
 
-	// 关键点：如果包含换行符，立即刷新缓冲（避免\n被吞）
+	// Key point: flush buffer immediately if newline is included (prevent \n from being swallowed)
 	if len(p) > 0 && p[len(p)-1] == '\n' {
 		err = t.slog.Flush()
 	}
@@ -117,49 +117,49 @@ func (t *teeWriter) Write(p []byte) (n int, err error) {
 	return n, err
 }
 
-// 辅助函数：创建带双输出的Writer
+// Helper function: create Writer with dual output
 func NewEnvoyLogWriter(logger *slog.Logger, stream string, console io.Writer) io.Writer {
-	// 创建slogWriter
+	// Create slogWriter
 	slogW := &slogWriter{
 		logger: logger,
 		stream: stream,
 	}
-	// 包装为缓冲Writer（避免频繁写入）
+	// Wrap as buffered Writer (avoid frequent writes)
 	bufSlogW := bufio.NewWriter(slogW)
-	// 双输出：控制台 + slog
+	// Dual output: console + slog
 	return &teeWriter{
 		console: console,
 		slog:    bufSlogW,
 	}
 }
 
-// NewEnvoyOperator 创建Envoy操作器实例
+// NewEnvoyOperator creates Envoy operator instance
 func NewEnvoyOperator(adminAddr, configPath string) *EnvoyOperator {
-	// 标准化配置文件路径（确保是绝对路径）
+	// Normalize config file path (ensure it's absolute)
 	absPath, _ := filepath.Abs(configPath)
 
 	return &EnvoyOperator{
 		AdminAddr:  adminAddr,
 		ConfigPath: absPath,
 		//flag:       false,
-		mu: sync.RWMutex{}, // 初始化锁
+		mu: sync.RWMutex{}, // Initialize lock
 	}
 }
 
-// InitEnvoyGlobalConfig 初始化Envoy全局配置
+// InitEnvoyGlobalConfig initializes Envoy global config
 func (o *EnvoyOperator) InitEnvoyGlobalConfig(uu *util.Config, adminPort int,
 	pre string, logger *slog.Logger) error {
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	//8090 默认端口
+	// Default port 8090
 	ports := make([]EnvoyPortConfig, 0)
 	for i := 8090; i <= 8090; i++ {
 		ports = append(ports, EnvoyPortConfig{Port: i, Enabled: true, RateLimit: PortRateLimitConfig{Bandwidth: 0}})
 	}
 
-	//数据面转发端口8083
+	// Data plane forwarding port 8083
 	targetAddresses := make([]EnvoyTargetAddr, 0)
 	for _, ip := range uu.Proxy.IPs {
 		targetAddresses = append(targetAddresses, EnvoyTargetAddr{IP: ip, Port: 8095}) //34.174.125.203
@@ -173,19 +173,19 @@ func (o *EnvoyOperator) InitEnvoyGlobalConfig(uu *util.Config, adminPort int,
 	}
 
 	b, _ := json.Marshal(o.GlobalCfg)
-	logger.Info("初始化Envoy全局配置", slog.String("pre", pre), slog.String("config", string(b)))
+	logger.Info("Initialized Envoy global config", slog.String("pre", pre), slog.String("config", string(b)))
 
 	return nil
 }
 
-// CreateOrUpdateEnvoyPort 新增/更新Envoy端口配置
+// CreateOrUpdateEnvoyPort creates/updates Envoy port config
 func (o *EnvoyOperator) CreateOrUpdateEnvoyPort(req EnvoyPortCreateReq,
 	pre string, logger, logger1 *slog.Logger) (EnvoyPortConfig, error) {
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	// 1. 检查端口是否已存在
+	// 1. Check if port already exists
 	portIdx := -1
 	for i, p := range o.GlobalCfg.Ports {
 		if p.Port == req.Port {
@@ -194,13 +194,13 @@ func (o *EnvoyOperator) CreateOrUpdateEnvoyPort(req EnvoyPortCreateReq,
 		}
 	}
 
-	// 2. 构造端口配置
+	// 2. Construct port config
 	newPortCfg := EnvoyPortConfig{
 		Port:    req.Port,
 		Enabled: true,
 	}
 
-	// 3. 更新/新增端口配置
+	// 3. Update/add port config
 	if portIdx >= 0 {
 		o.GlobalCfg.Ports[portIdx] = newPortCfg
 	} else {
@@ -210,32 +210,32 @@ func (o *EnvoyOperator) CreateOrUpdateEnvoyPort(req EnvoyPortCreateReq,
 	logger.Info("CreateOrUpdateEnvoyPort", slog.String("pre", pre),
 		slog.Int("port", req.Port))
 
-	// 4. 渲染配置文件到matth目录
+	// 4. Render config file to matth directory
 	if err := RenderEnvoyYamlConfig(o.GlobalCfg, o.ConfigPath); err != nil {
-		return EnvoyPortConfig{}, fmt.Errorf("渲染配置失败: %w", err)
+		return EnvoyPortConfig{}, fmt.Errorf("failed to render config: %w", err)
 	}
 
-	// 5. 先检查是否有运行的Envoy，没有则首次启动，有则热重启
+	// 5. Check if Envoy is running; start first time if not, hot reload if yes
 	if !o.IsEnvoyRunning() {
 		if err := o.StartFirstEnvoy(pre, logger, logger1); err != nil {
-			return EnvoyPortConfig{}, fmt.Errorf("首次启动Envoy失败: %w", err)
+			return EnvoyPortConfig{}, fmt.Errorf("failed to start Envoy for the first time: %w", err)
 		}
 	} else {
 		if err := o.HotReloadEnvoyConfig(pre, logger, logger1); err != nil {
-			return EnvoyPortConfig{}, fmt.Errorf("热加载配置失败: %w", err)
+			return EnvoyPortConfig{}, fmt.Errorf("failed to hot reload config: %w", err)
 		}
 	}
 
 	return newPortCfg, nil
 }
 
-// DisableEnvoyPort 禁用Envoy端口
+// DisableEnvoyPort disables Envoy port
 func (o *EnvoyOperator) DisableEnvoyPort(port int, pre string, logger, logger1 *slog.Logger) error {
 
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
-	// 1. 查找端口并禁用
+	// 1. Find and disable port
 	portIdx := -1
 	for i, p := range o.GlobalCfg.Ports {
 		if p.Port == port {
@@ -244,25 +244,25 @@ func (o *EnvoyOperator) DisableEnvoyPort(port int, pre string, logger, logger1 *
 		}
 	}
 	if portIdx < 0 {
-		return errors.New("端口未配置")
+		return errors.New("port not configured")
 	}
 
 	o.GlobalCfg.Ports[portIdx].Enabled = false
-	logger.Info("禁用端口: %d", port)
+	logger.Info("Disabled port", slog.Int("port", port))
 
-	// 2. 重新渲染配置到matth目录
+	// 2. Re-render config to matth directory
 	if err := RenderEnvoyYamlConfig(o.GlobalCfg, o.ConfigPath); err != nil {
-		return fmt.Errorf("渲染禁用端口配置失败: %w", err)
+		return fmt.Errorf("failed to render disabled port config: %w", err)
 	}
 
-	// 3. 热加载配置
+	// 3. Hot reload config
 	return o.HotReloadEnvoyConfig(pre, logger, logger1)
 }
 
-// UpdateGlobalTargetAddrs 更新后端地址（写锁）
+// UpdateGlobalTargetAddrs updates backend addresses (with write lock)
 func (o *EnvoyOperator) UpdateGlobalTargetAddrs(targetAddrs []EnvoyTargetAddr,
 	action, pre string, logger, logger1 *slog.Logger) error {
-	// 写锁：修改TargetAddrs，独占锁
+	// Write lock: modifying TargetAddrs, exclusive lock
 	o.mu.Lock()
 	defer o.mu.Unlock()
 
@@ -279,7 +279,7 @@ func (o *EnvoyOperator) UpdateGlobalTargetAddrs(targetAddrs []EnvoyTargetAddr,
 	logger.Info("UpdateGlobalTargetAddrs, old config",
 		slog.String("pre", pre), slog.String("config", string(b)))
 
-	// 更新后端地址
+	// Update backend addresses
 	//o.GlobalCfg.TargetAddrs = append(o.GlobalCfg.TargetAddrs, targetAddrs...)
 
 	targetAddrMap := make(map[string]EnvoyTargetAddr)
@@ -311,7 +311,7 @@ func (o *EnvoyOperator) UpdateGlobalTargetAddrs(targetAddrs []EnvoyTargetAddr,
 	logger.Info("UpdateGlobalTargetAddrs, new config",
 		slog.String("pre", pre), slog.String("config", string(b)))
 
-	// 渲染配置
+	// Render config
 	if err := RenderEnvoyYamlConfig(o.GlobalCfg, o.ConfigPath); err != nil {
 		return fmt.Errorf("render target addrs failed: %w", err)
 	}
@@ -329,9 +329,9 @@ func (o *EnvoyOperator) UpdateGlobalTargetAddrs(targetAddrs []EnvoyTargetAddr,
 	return nil
 }
 
-// GetCurrentConfig 获取当前配置（读锁，不修改数据）
+// GetCurrentConfig gets current config (read lock, no data modification)
 func (o *EnvoyOperator) GetCurrentConfig() (*EnvoyGlobalConfig, error) {
-	// 读锁：仅读取配置，共享锁（多个goroutine可同时读）
+	// Read lock: read-only access, shared lock (multiple goroutines can read simultaneously)
 	o.mu.RLock()
 	defer o.mu.RUnlock()
 
@@ -339,25 +339,25 @@ func (o *EnvoyOperator) GetCurrentConfig() (*EnvoyGlobalConfig, error) {
 		return nil, errors.New("global config not initialized")
 	}
 
-	// 返回拷贝：避免外部修改原指针（可选，增强安全性）
+	// Return copy: prevent external modification of original pointer (optional, enhanced security)
 	cfgCopy := *o.GlobalCfg
 	return &cfgCopy, nil
 }
 
-// StartFirstEnvoy 首次启动Envoy（epoch=0）
+// StartFirstEnvoy starts Envoy for the first time (epoch=0)
 func (o *EnvoyOperator) StartFirstEnvoy(pre string, logger, logger1 *slog.Logger) error {
 
-	// 4. 渲染配置文件到matth目录
+	// 4. Render config file to matth directory
 	if err := RenderEnvoyYamlConfig(o.GlobalCfg, o.ConfigPath); err != nil {
-		return fmt.Errorf("渲染配置失败: %w", err)
+		return fmt.Errorf("failed to render config: %w", err)
 	}
 
-	// 检查配置文件是否存在
+	// Check if config file exists
 	if _, err := os.Stat(o.ConfigPath); os.IsNotExist(err) {
-		return fmt.Errorf("配置文件不存在: %s", o.ConfigPath)
+		return fmt.Errorf("config file does not exist: %s", o.ConfigPath)
 	}
 
-	// 构造首次启动命令（epoch=0）
+	// Construct first start command (epoch=0)
 	cmd := exec.Command(
 		EnvoyPath,
 		"-c", o.ConfigPath,
@@ -367,20 +367,20 @@ func (o *EnvoyOperator) StartFirstEnvoy(pre string, logger, logger1 *slog.Logger
 		"--log-path", EnvoyLog,
 	)
 
-	// 日志输出
+	// Log output
 	//cmd.Stdout = os.Stdout
 	//cmd.Stderr = os.Stderr
 	// --------------------------
-	// 核心修改：保留控制台输出 + 转发到logger1
+	// Core modification: preserve console output + forward to logger1
 	// --------------------------
-	// 1. 创建stdout/stderr对应的slogWriter（关联logger1）
+	// 1. Create slogWriter for stdout/stderr (associated with logger1)
 	//stdoutSlogWriter := &slogWriter{logger: logger1, stream: "stdout"}
 	//stderrSlogWriter := &slogWriter{logger: logger1, stream: "stderr"}
 
 	stdoutSlogWriter := NewEnvoyLogWriter(logger1, "stdout", os.Stdout)
 	stderrSlogWriter := NewEnvoyLogWriter(logger1, "stderr", os.Stderr)
 
-	// 2. 带缓冲避免阻塞，包装成teeWriter实现双输出
+	// 2. Buffered to avoid blocking, wrapped as teeWriter for dual output
 	cmd.Stdout = &teeWriter{
 		console: os.Stdout,
 		slog:    bufio.NewWriter(stdoutSlogWriter),
@@ -390,44 +390,44 @@ func (o *EnvoyOperator) StartFirstEnvoy(pre string, logger, logger1 *slog.Logger
 		slog:    bufio.NewWriter(stderrSlogWriter),
 	}
 
-	// 启动进程
-	logger.Info("首次启动Envoy（epoch=0）", slog.String("pre", pre))
+	// Start process
+	logger.Info("Starting Envoy for the first time (epoch=0)", slog.String("pre", pre))
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动失败: %w", err)
+		return fmt.Errorf("start failed: %w", err)
 	}
 
-	// 验证进程是否存活
+	// Verify process is alive
 	time.Sleep(1 * time.Second)
 	if !isProcessAlive(cmd.Process.Pid) {
-		return errors.New("Envoy启动后立即退出")
+		return errors.New("Envoy exited immediately after startup")
 	}
 
-	// 初始化epoch文件
+	// Initialize epoch file
 	if err := os.WriteFile("/tmp/envoy_epoch", []byte("0"), 0644); err != nil {
-		logger.Error("写入epoch文件警告", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("Failed to write epoch file", slog.String("pre", pre), slog.Any("err", err))
 	}
 
-	// 后台等待进程（防止僵尸）
+	// Wait for process in background (prevent zombies)
 	go func() {
 		if err := cmd.Wait(); err != nil {
-			logger.Error("Envoy进程退出", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("Envoy process exited", slog.String("pre", pre), slog.Any("err", err))
 		}
 	}()
 
 	logger.Info(
-		"Envoy 首次启动成功", slog.String("pre", pre), slog.Int("pid", cmd.Process.Pid),
+		"Envoy first start successful", slog.String("pre", pre), slog.Int("pid", cmd.Process.Pid),
 	)
 	return nil
 }
 
-// HotReloadEnvoyConfig 修复后的热重启函数
+// HotReloadEnvoyConfig fixed hot reload function
 func (o *EnvoyOperator) HotReloadEnvoyConfig(pre string, logger, logger1 *slog.Logger) error {
-	// 前置检查：确保Envoy正在运行
+	// Pre-check: ensure Envoy is running
 	if !o.IsEnvoyRunning() {
-		return errors.New("Envoy未运行，无法热重启")
+		return errors.New("Envoy is not running, cannot hot reload")
 	}
 
-	// ===== 1. 读取上一次 epoch =====
+	// ===== 1. Read previous epoch =====
 	epoch := 0
 	if data, err := os.ReadFile("/tmp/envoy_epoch"); err == nil {
 		s := strings.TrimSpace(string(data))
@@ -437,7 +437,7 @@ func (o *EnvoyOperator) HotReloadEnvoyConfig(pre string, logger, logger1 *slog.L
 	}
 	newEpoch := epoch + 1
 
-	// ===== 2. 启动新 Envoy =====
+	// ===== 2. Start new Envoy =====
 	cmd := exec.Command(
 		EnvoyPath,
 		"-c", o.ConfigPath,
@@ -447,20 +447,20 @@ func (o *EnvoyOperator) HotReloadEnvoyConfig(pre string, logger, logger1 *slog.L
 		"--log-path", EnvoyLog,
 	)
 
-	// 日志输出
+	// Log output
 	//cmd.Stdout = os.Stdout
 	//cmd.Stderr = os.Stderr
 	// --------------------------
-	// 核心修改：保留控制台输出 + 转发到logger1
+	// Core modification: preserve console output + forward to logger1
 	// --------------------------
-	// 1. 创建stdout/stderr对应的slogWriter（关联logger1）
+	// 1. Create slogWriter for stdout/stderr (associated with logger1)
 	//stdoutSlogWriter := &slogWriter{logger: logger1, stream: "stdout"}
 	//stderrSlogWriter := &slogWriter{logger: logger1, stream: "stderr"}
 
 	stdoutSlogWriter := NewEnvoyLogWriter(logger1, "stdout", os.Stdout)
 	stderrSlogWriter := NewEnvoyLogWriter(logger1, "stderr", os.Stderr)
 
-	// 2. 带缓冲避免阻塞，包装成teeWriter实现双输出
+	// 2. Buffered to avoid blocking, wrapped as teeWriter for dual output
 	cmd.Stdout = &teeWriter{
 		console: os.Stdout,
 		slog:    bufio.NewWriter(stdoutSlogWriter),
@@ -470,39 +470,39 @@ func (o *EnvoyOperator) HotReloadEnvoyConfig(pre string, logger, logger1 *slog.L
 		slog:    bufio.NewWriter(stderrSlogWriter),
 	}
 
-	// 启动新进程
+	// Start new process
 	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动新Envoy失败: %w", err)
+		return fmt.Errorf("failed to start new Envoy: %w", err)
 	}
 
-	// 验证新进程存活
+	// Verify new process is alive
 	time.Sleep(2 * time.Second)
 	if !isProcessAlive(cmd.Process.Pid) {
-		return fmt.Errorf("新Envoy进程启动后立即退出（PID: %d）", cmd.Process.Pid)
+		return fmt.Errorf("new Envoy process exited immediately after startup (PID: %d)", cmd.Process.Pid)
 	}
 
-	// 后台等待新进程（防止僵尸）
+	// Wait for new process in background (prevent zombies)
 	go func() {
 		if err := cmd.Wait(); err != nil {
-			logger.Error("新Envoy进程退出", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("New Envoy process exited", slog.String("pre", pre), slog.Any("err", err))
 		}
 	}()
 
-	// ===== 3. 更新 epoch 文件 =====
+	// ===== 3. Update epoch file =====
 	if err := os.WriteFile(
 		"/tmp/envoy_epoch",
 		[]byte(strconv.Itoa(newEpoch)),
 		0644,
 	); err != nil {
-		return fmt.Errorf("写入epoch文件失败: %w", err)
+		return fmt.Errorf("failed to write epoch file: %w", err)
 	}
 
-	logger.Info("Envoy热重启成功", slog.String("pre", pre),
-		slog.Int("旧epoch", epoch), slog.Int("新epoch", newEpoch))
+	logger.Info("Envoy hot reload successful", slog.String("pre", pre),
+		slog.Int("old_epoch", epoch), slog.Int("new_epoch", newEpoch))
 	return nil
 }
 
-// IsEnvoyRunning 检查Envoy是否正在运行
+// IsEnvoyRunning checks if Envoy is running
 func (o *EnvoyOperator) IsEnvoyRunning() bool {
 	//cmd := exec.Command("pgrep", "-u", "matth", "envoy")
 	cmd := exec.Command("pgrep", "envoy")
@@ -513,13 +513,13 @@ func (o *EnvoyOperator) IsEnvoyRunning() bool {
 	return strings.TrimSpace(string(output)) != ""
 }
 
-// isProcessAlive 检查进程是否存活
+// isProcessAlive checks if process is alive
 func isProcessAlive(pid int) bool {
 	proc, err := os.FindProcess(pid)
 	if err != nil {
 		return false
 	}
-	// 发送空信号检查进程是否存在
+	// Send null signal to check if process exists
 	if err := proc.Signal(syscall.Signal(0)); err != nil {
 		return false
 	}

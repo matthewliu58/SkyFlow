@@ -1,12 +1,12 @@
 package envoy_manager
 
-// PortRateLimitConfig 端口维度限流配置
+// PortRateLimitConfig port-level rate limiting configuration
 type PortRateLimitConfig struct {
-	//Enabled bool `json:"enabled"` // 是否开启限流
-	//QPS int64 `json:"qps"` // 每秒请求数限制
-	//Burst int64 `json:"burst"` // 突发请求数
-	//Whitelist []string `json:"whitelist"` // 白名单IP
-	Bandwidth int64 `json:"bandwidth"` // 带宽限制 单位 Bytes/s, 1 Mbps = 125000 Bytes/s
+	//Enabled bool `json:"enabled"` // Whether rate limiting is enabled
+	//QPS int64 `json:"qps"` // Requests per second limit
+	//Burst int64 `json:"burst"` // Burst request count
+	//Whitelist []string `json:"whitelist"` // Whitelist IPs
+	Bandwidth int64 `json:"bandwidth"` // Bandwidth limit in Bytes/s, 1 Mbps = 125000 Bytes/s
 }
 
 // APICommonResp Common API response structure
@@ -26,7 +26,7 @@ type EnvoyTargetAddr struct {
 type EnvoyPortConfig struct {
 	Port      int                 `json:"port" binding:"required,min=1,max=65535"`
 	Enabled   bool                `json:"enabled"`
-	RateLimit PortRateLimitConfig `json:"rate_limit"` // 限流配置
+	RateLimit PortRateLimitConfig `json:"rate_limit"` // Rate limiting configuration
 }
 
 // EnvoyGlobalConfig Envoy global config (global target addrs + listen ports)

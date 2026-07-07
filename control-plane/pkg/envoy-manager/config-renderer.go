@@ -14,7 +14,7 @@ admin:
     socket_address:
       address: 0.0.0.0
       port_value: {{.AdminPort}}
-  # 可选：deprecated，但目前还能用
+  # Optional: deprecated but still functional
   access_log_path: "{{$.PathBase}}/admin_access.log"
   profile_path: "{{$.PathBase}}/profile"
 
@@ -46,7 +46,7 @@ static_resources:
 
                 stat_prefix: ingress_http_{{.Port}}
 
-                # 正确字段名：access_log（不是 access_logs）
+                # Correct field name: access_log (not access_logs)
                 access_log:
                   - name: envoy.access_logs.file
                     typed_config:
@@ -94,7 +94,7 @@ static_resources:
       type: STATIC
       lb_policy: ROUND_ROBIN
 
-      # 健康检查只允许在 cluster.health_checks
+      # Health checks only allowed in cluster.health_checks
       health_checks:
         - timeout: 1s
           interval: 5s
@@ -118,27 +118,27 @@ static_resources:
 {{- end }}
 `
 
-// RenderEnvoyYamlConfig 渲染Envoy YAML配置文件到matth目录
+// RenderEnvoyYamlConfig renders Envoy YAML config file to matth directory
 func RenderEnvoyYamlConfig(cfg *EnvoyGlobalConfig, outputPath string) error {
-	// 解析模板
+	// Parse template
 	tpl, err := template.New("envoy_config").Parse(EnvoyYamlTemplate)
 	if err != nil {
 		return err
 	}
 
-	// 创建/覆盖配置文件（matth目录有读写权限）
+	// Create/overwrite config file (matth directory has read/write permissions)
 	file, err := os.Create(outputPath)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
 
-	// 渲染模板并写入文件
+	// Render template and write to file
 	if err = tpl.Execute(file, cfg); err != nil {
 		return err
 	}
 
-	// 验证YAML格式（增强鲁棒性）
+	// Validate YAML format (enhanced robustness)
 	var validate map[string]interface{}
 	yamlFile, err := os.ReadFile(outputPath)
 	if err != nil {
