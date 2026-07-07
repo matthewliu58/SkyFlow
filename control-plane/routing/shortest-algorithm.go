@@ -47,7 +47,7 @@ func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
 
 	edges := g.GetEdges()
 
-	// 构建图和节点集合
+	// Build graph and node set
 	graph := make(map[string][]*Edge)
 	nodes := make(map[string]struct{})
 	for _, e := range edges {
@@ -56,7 +56,7 @@ func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
 		nodes[e.DestinationIp] = struct{}{}
 	}
 
-	// 校验起点和终点是否存在
+	// Validate start and end nodes exist
 	if _, ok := nodes[start]; !ok {
 		return nil, math.Inf(1)
 	}
@@ -64,7 +64,7 @@ func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
 		return nil, math.Inf(1)
 	}
 
-	// 初始化距离映射和前驱节点映射
+	// Initialize distance map and predecessor node map
 	dist := make(map[string]float64)
 	prev := make(map[string]string)
 	for node := range nodes {
@@ -72,7 +72,7 @@ func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
 	}
 	dist[start] = 0
 
-	// 初始化优先级队列
+	// Initialize priority queue
 	pq := &PriorityQueue{}
 	heap.Init(pq)
 	heap.Push(pq, &PQNode{
@@ -80,21 +80,21 @@ func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
 		cost: 0,
 	})
 
-	// 处理优先级队列
+	// Process priority queue
 	for pq.Len() > 0 {
-		// 弹出当前成本最低的节点
+		// Pop node with lowest current cost
 		u := heap.Pop(pq).(*PQNode)
 		currNode := u.node
 		currCost := u.cost
 
-		// 【核心修复】添加校验：如果当前弹出的成本大于已记录的最短距离，直接跳过该节点（已处理过更优路径）
+		// [Core Fix] Add validation: if current popped cost > recorded shortest distance, skip this node (better path already processed)
 		if currCost > dist[currNode] {
 			continue
 		}
 
-		// 到达终点，回溯路径并返回
+		// Reached destination, backtrack path and return
 		if currNode == end {
-			// 通过prev映射回溯路径
+			// Backtrack path via prev mapping
 			path := []string{}
 			for node := end; node != ""; node = prev[node] {
 				path = append([]string{node}, path...)
@@ -102,16 +102,16 @@ func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
 			return path, currCost
 		}
 
-		// 遍历当前节点的邻接边，更新最短路径
+		// Iterate adjacent edges of current node, update shortest paths
 		for _, e := range graph[currNode] {
 			nextNode := e.DestinationIp
-			// 计算新路径成本
+			// Calculate new path cost
 			newCost := currCost + e.EdgeWeight*alpha
 
-			// 如果新路径更优，更新距离并推入优先级队列
+			// If new path is better, update distance and push to priority queue
 			if newCost < dist[nextNode] {
 				dist[nextNode] = newCost
-				prev[nextNode] = currNode // 记录前驱节点
+				prev[nextNode] = currNode // Record predecessor node
 				heap.Push(pq, &PQNode{
 					node: nextNode,
 					cost: newCost,
@@ -120,6 +120,6 @@ func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
 		}
 	}
 
-	// 无法到达终点
+	// Cannot reach destination
 	return nil, math.Inf(1)
 }

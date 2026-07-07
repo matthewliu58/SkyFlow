@@ -6,10 +6,10 @@ import (
 )
 
 //α = 1.0 // proportional fairness
-//V^M = 100.0      // 控制队列规模 ~ O(100)
-//w_k^U    = {1,2,4} // 任务优先级（SLA）
-//w_e^M = 1.0 // 默认所有边等权
-//a_k_max = 链路瓶颈 // Mbps 或 packets/s
+//V^M = 100.0      // Control queue size ~ O(100)
+//w_k^U    = {1,2,4} // Task priority (SLA)
+//w_e^M = 1.0 // Default equal weight for all edges
+//a_k_max = Link bottleneck // Mbps or packets/s
 
 type Task struct {
 	ID      string

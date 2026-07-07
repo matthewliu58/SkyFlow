@@ -2,16 +2,17 @@ package storage
 
 import (
 	"control-plane/model"
-	"control-plane/sync/etcd-client"
+	etcd_client "control-plane/sync/etcd-client"
 	"control-plane/util"
 	"encoding/json"
 	"fmt"
-	clientv3 "go.etcd.io/etcd/client/v3"
 	"log/slog"
 	"time"
+
+	clientv3 "go.etcd.io/etcd/client/v3"
 )
 
-// VMWeightedAvgResult 封装加权缓存平均值计算结果（用于发送给Etcd的结构体）
+// VMWeightedAvgResult encapsulates weighted cache average calculation result (struct for sending to Etcd)
 //type NodeWeightedAvgResult struct {
 //	WeightedAvg        float64   `json:"weighted_avg"`
 //	TotalWeightedCache float64   `json:"total_weighted_cache"`
@@ -19,87 +20,87 @@ import (
 //	VMCount            int       `json:"vm_count"`
 //	CalculateTime      time.Time `json:"calculate_time"`
 //
-//	// 节点信息
+//	// Node info
 //	PublicIP  string `json:"public_ip"`
 //	Provider  string `json:"provider"`
 //	Continent string `json:"continent"`
 //}
 
-// 节点拥塞指标
+// Node congestion metrics
 type NodeCongestionInfo struct {
-	AvgWeightedCache   float64   `json:"avg_weighted_cache"`   // 节点加权平均拥塞指标
-	TotalWeightedCache float64   `json:"total_weighted_cache"` // 节点总加权缓存
-	TotalActiveConn    float64   `json:"total_active_conn"`    // 节点总活跃连接数
-	VMCount            int       `json:"vm_count"`             // 节点 VM 数量
-	CalculateTime      time.Time `json:"calculate_time"`       // 计算时间
+	AvgWeightedCache   float64   `json:"avg_weighted_cache"`   // Node weighted average congestion metric
+	TotalWeightedCache float64   `json:"total_weighted_cache"` // Node total weighted cache
+	TotalActiveConn    float64   `json:"total_active_conn"`    // Node total active connections
+	VMCount            int       `json:"vm_count"`             // Node VM count
+	CalculateTime      time.Time `json:"calculate_time"`       // Calculation time
 }
 
-// 链路拥塞信息
+// Link congestion info
 type LinkCongestionInfo struct {
-	TargetIP       string          `json:"target_ip"` // 目标节点 IP
+	TargetIP       string          `json:"target_ip"` // Target node IP
 	Target         model.ProbeTask `json:"target"`
-	PacketLoss     float64         `json:"packet_loss"`     // 丢包率，百分比
-	WeightedCache  float64         `json:"weighted_cache"`  // 链路缓存情况（可选）
-	AverageLatency float64         `json:"average_latency"` // 平均延迟（毫秒）
-	BandwidthUsage float64         `json:"bandwidth_usage"` // 带宽利用率（可选百分比）
+	PacketLoss     float64         `json:"packet_loss"`     // Packet loss rate, percentage
+	WeightedCache  float64         `json:"weighted_cache"`  // Link cache status (optional)
+	AverageLatency float64         `json:"average_latency"` // Average latency (ms)
+	BandwidthUsage float64         `json:"bandwidth_usage"` // Bandwidth usage (optional percentage)
 }
 
-// 节点遥测数据
+// Node telemetry data
 type NetworkTelemetry struct {
-	NodeCongestion  NodeCongestionInfo            `json:"node_congestion"`  // 节点拥塞指标
-	PublicIP        string                        `json:"public_ip"`        // 节点公网 IP
-	Provider        string                        `json:"provider"`         // 云厂商
-	Continent       string                        `json:"continent"`        // 所属大洲
-	LinksCongestion map[string]LinkCongestionInfo `json:"links_congestion"` // 节点到其他节点的链路拥塞信息
+	NodeCongestion  NodeCongestionInfo            `json:"node_congestion"`  // Node congestion metrics
+	PublicIP        string                        `json:"public_ip"`        // Node public IP
+	Provider        string                        `json:"provider"`         // Cloud provider
+	Continent       string                        `json:"continent"`        // Continent
+	LinksCongestion map[string]LinkCongestionInfo `json:"links_congestion"` // Link congestion info from node to other nodes
 }
 
 func CalcClusterWeightedAvg(fs *FileStorage, interval time.Duration,
 	etcdClient *clientv3.Client, queue *util.FixedQueue, logPre string, logger *slog.Logger) {
-	// 1. 内嵌定时器，直接创建
+	// 1. Create inline ticker
 	ticker := time.NewTicker(interval)
-	defer ticker.Stop() // 程序退出时回收定时器资源
+	defer ticker.Stop() // Clean up ticker when program exits
 
-	// 2. 日志输出启动信息
-	logger.Info("定时加权计算启动成功", slog.String("pre", logPre),
-		slog.Duration("间隔", interval), slog.String("存储目录", fs.storageDir))
+	// 2. Log startup info
+	logger.Info("Periodic weighted calculation started", slog.String("pre", logPre),
+		slog.Duration("interval", interval), slog.String("storageDir", fs.storageDir))
 
-	// 临时链路统计结构体，补充json tag适配JSON解析/序列化
+	// Temporary link stats struct with json tags for JSON parsing/serialization
 	type linksCongestion struct {
 		TargetIP         string          `json:"target_ip"`
-		PacketLosses     []float64       `json:"packet_losses"`     // 若为单个丢包率则用packet_loss，数组用packet_losses
-		AverageLatencies []float64       `json:"average_latencies"` // 单个延迟则用average_latency，数组用average_latencies
+		PacketLosses     []float64       `json:"packet_losses"`     // Use packet_loss for single value, packet_losses for array
+		AverageLatencies []float64       `json:"average_latencies"` // Use average_latency for single value, average_latencies for array
 		ProbeTask        model.ProbeTask `json:"probe_task"`
 	}
 
-	// 3. 无限循环，定时触发核心逻辑（复用GetAll()）
+	// 3. Infinite loop, periodically trigger core logic (reuse GetAll())
 	for {
-		// 监听定时器信号，到达间隔执行计算
+		// Wait for ticker signal, execute calculation at interval
 		<-ticker.C
 
 		logPre := util.GenerateRandomLetters(5)
 
-		// 4. 复用GetAll()获取所有VMReport数据
+		// 4. Reuse GetAll() to fetch all VMReport data
 		allReports, err := fs.GetAll(logPre)
 		if err != nil {
-			logger.Warn("调用GetAll失败，跳过本次计算", slog.String("pre", logPre), slog.Any("err", err))
+			logger.Warn("GetAll failed, skipping this calculation", slog.String("pre", logPre), slog.Any("err", err))
 			continue
 		}
 
-		// 5. 初始化统计变量，执行核心计算
+		// 5. Initialize stats variables, execute core calculation
 		var (
-			totalWeightedCache float64 // 总加权缓存：Σ(ActiveConnections*AvgCachePerConn)
-			totalActiveConn    float64 // 总活跃连接数：Σ(ActiveConnections)
+			totalWeightedCache float64 // Total weighted cache: Σ(ActiveConnections*AvgCachePerConn)
+			totalActiveConn    float64 // Total active connections: Σ(ActiveConnections)
 			totalLinksCong     map[string]linksCongestion
 		)
 		totalLinksCong = make(map[string]linksCongestion)
 
-		// 6. 遍历GetAll()结果，累加统计值
+		// 6. Iterate GetAll() results, accumulate stats
 		for _, report := range allReports {
 			activeConn := float64(report.Queue.ActiveConnections)
 			avgCache := report.Queue.AvgCachePerConn
 			totalWeightedCache += activeConn * avgCache
 			totalActiveConn += activeConn
-			//探测任务copy
+			// Copy probe tasks
 			for _, v := range report.Link {
 				if _, ok := totalLinksCong[v.TargetIP]; !ok {
 					t := linksCongestion{}
@@ -108,7 +109,7 @@ func CalcClusterWeightedAvg(fs *FileStorage, interval time.Duration,
 					totalLinksCong[t.TargetIP] = t
 				}
 			}
-			//处理链路
+			// Process links
 			for _, v := range report.Link {
 				t := totalLinksCong[v.TargetIP]
 				t.PacketLosses = append(t.PacketLosses, v.PacketLoss)
@@ -118,16 +119,16 @@ func CalcClusterWeightedAvg(fs *FileStorage, interval time.Duration,
 		}
 		logger.Info("totalLinksCong info", slog.String("pre", logPre), slog.Any("data", totalLinksCong))
 
-		// 7. 避免除以0，输出计算结果
+		// 7. Avoid division by zero, output calculation result
 		var avgWeightedCache float64 = 0
 		if totalActiveConn <= 0 {
-			logger.Info("本次计算总活跃连接数为0无需计算平均值", slog.String("pre", logPre))
+			logger.Info("Total active connections is 0, skip average calculation", slog.String("pre", logPre))
 			totalWeightedCache = 0
 		} else {
 			avgWeightedCache = totalWeightedCache / totalActiveConn
 		}
 
-		//简单求均值
+		// Simple average calculation
 		linkMap := make(map[string]LinkCongestionInfo)
 		for k, vs := range totalLinksCong {
 			var avgLoss float64 = 0
@@ -150,7 +151,7 @@ func CalcClusterWeightedAvg(fs *FileStorage, interval time.Duration,
 				Target: vs.ProbeTask, AverageLatency: avgLatency}
 		}
 
-		// 填充结果结构体
+		// Populate result struct
 		result := NetworkTelemetry{
 			NodeCongestion: NodeCongestionInfo{
 				AvgWeightedCache:   avgWeightedCache,
@@ -165,25 +166,25 @@ func CalcClusterWeightedAvg(fs *FileStorage, interval time.Duration,
 			Continent:       util.Config_.Node.Continent,
 		}
 
-		// 4. 结构体序列化为JSON（Etcd存储二进制数据，JSON格式易解析）
+		// 4. Serialize struct to JSON (Etcd stores binary data, JSON format is easy to parse)
 		jsonData, err := json.MarshalIndent(result, "", "  ")
 		if err != nil {
-			logger.Warn("结构体JSON序列化失败，跳过本次发送", slog.String("pre", logPre), slog.Any("err", err))
+			logger.Warn("Struct JSON serialization failed, skip sending", slog.String("pre", logPre), slog.Any("err", err))
 			continue
 		}
-		logger.Info("结构体JSON序列化成功", slog.String("pre", logPre), slog.String("data", string(jsonData)))
+		logger.Info("Struct JSON serialization succeeded", slog.String("pre", logPre), slog.String("data", string(jsonData)))
 
-		// 5. 发送（写入）数据到Etcd（*clientv3.Client核心操作）
+		// 5. Send (write) data to Etcd (*clientv3.Client core operation)
 		//ip, _ := util.GetPublicIP()
 		ip := util.Config_.Node.IP.Public
 		key := fmt.Sprintf("/routing/%s", ip)
 		//etcd_client.PutKey(etcdClient, key, string(jsonData), logPre, logger)
 		_ = etcd_client.PutKeyWithLease(etcdClient, key, string(jsonData), int64(60*expireTime), logPre, logger)
 
-		//放入queue 为自动化扩缩容做准备
+		// Push to queue for auto scaling preparation
 		queue.Push(result)
 		queue.Print(logPre)
 
-		logger.Info("定时计算完成", slog.String("pre", logPre), slog.String("data", string(jsonData)))
+		logger.Info("Periodic calculation completed", slog.String("pre", logPre), slog.String("data", string(jsonData)))
 	}
 }

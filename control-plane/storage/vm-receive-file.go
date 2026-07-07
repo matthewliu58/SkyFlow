@@ -17,33 +17,33 @@ const (
 	expireTime = 5
 )
 
-// -------------------------- 存储抽象接口（保持不变） --------------------------
+// -------------------------- Storage abstraction interface (unchanged) --------------------------
 type Storage interface {
 	Save(report *model.VMReport, pre string) (string, error)
 	Put(report *model.VMReport, pre string) (string, error)
 	Get(vmID, pre string) (*model.VMReport, error)
-	// 新增：获取所有存储的VM上报数据
+	// New: Get all stored VM reports
 	GetAll(logPre string) ([]*model.VMReport, error)
-	// 新增：关闭存储（停止清理协程）
+	// New: Close storage (stop cleanup goroutine)
 	Close()
 }
 
-// -------------------------- 文件存储实现（全量重写） --------------------------
+// -------------------------- File storage implementation (fully rewritten) --------------------------
 type FileStorage struct {
-	storageDir     string        // 存储根目录
-	mu             sync.RWMutex  // 读写锁保证并发安全
-	cleanupTicker  *time.Ticker  // 定时清理过期文件的Ticker
-	expireDuration time.Duration // 文件过期时长（默认5分钟）
+	storageDir     string        // Storage root directory
+	mu             sync.RWMutex  // RWMutex for concurrent safety
+	cleanupTicker  *time.Ticker  // Ticker for periodic expired file cleanup
+	expireDuration time.Duration // File expiration duration (default 5 minutes)
 	l              *slog.Logger
 }
 
 func NewFileStorage(storageDir string, expireMinutes int, pre string, l *slog.Logger) (*FileStorage, error) {
-	// 创建存储目录
+	// Create storage directory
 	if err := os.MkdirAll(storageDir, 0755); err != nil {
-		return nil, fmt.Errorf("创建存储目录失败: %w", err)
+		return nil, fmt.Errorf("failed to create storage directory: %w", err)
 	}
 
-	// 设置过期时长（默认5分钟）
+	// Set expiration duration (default 5 minutes)
 	expireDur := expireTime * time.Minute
 	if expireMinutes > 0 {
 		expireDur = time.Duration(expireMinutes) * time.Minute
@@ -52,190 +52,190 @@ func NewFileStorage(storageDir string, expireMinutes int, pre string, l *slog.Lo
 	fs := &FileStorage{
 		storageDir:     storageDir,
 		expireDuration: expireDur,
-		cleanupTicker:  time.NewTicker(1 * time.Minute), // 每分钟清理一次
+		cleanupTicker:  time.NewTicker(1 * time.Minute), // Clean up every minute
 		l:              l,
 	}
 
-	// 启动后台清理协程
+	// Start background cleanup goroutine
 	go fs.startCleanupWorker(pre)
 
 	return fs, nil
 }
 
-// Put 存储VM上报数据（生成新文件，不覆盖旧文件）
-// 文件名规则：VMID_时间戳(毫秒).json
+// Put stores VM report data (creates new file, doesn't overwrite)
+// File naming: VMID_timestamp(milliseconds).json
 func (fs *FileStorage) Put(report *model.VMReport, pre string) (string, error) {
-	// 入参校验
+	// Parameter validation
 	if report == nil || report.VMID == "" {
-		return "", errors.New("VMReport不能为空且VMID必须非空")
+		return "", errors.New("VMReport cannot be nil and VMID must not be empty")
 	}
 
 	fs.mu.Lock()
 	defer fs.mu.Unlock()
 
-	// 生成唯一文件名（毫秒级时间戳避免冲突）
+	// Generate unique filename (millisecond timestamp avoids conflicts)
 	timestamp := strconv.FormatInt(time.Now().UnixMilli(), 10)
 	fileName := fmt.Sprintf("%s_%s.json", report.VMID, timestamp)
 	filePath := filepath.Join(fs.storageDir, fileName)
-	// 临时文件路径（防止写入失败损坏文件）
+	// Temporary file path (prevent file corruption on write failure)
 	tmpFilePath := fmt.Sprintf("%s.tmp_%d", filePath, time.Now().UnixNano())
 
-	// 序列化JSON（格式化输出）
+	// Serialize to JSON (formatted output)
 	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
-		return "", fmt.Errorf("JSON序列化失败: %w", err)
+		return "", fmt.Errorf("JSON serialization failed: %w", err)
 	}
 	fs.l.Info("put file data", slog.String("pre", pre), slog.String("data", string(data)))
 
-	// 写入临时文件（权限0644）
+	// Write to temporary file (permission 0644)
 	if err := os.WriteFile(tmpFilePath, data, 0644); err != nil {
-		return "", fmt.Errorf("写入临时文件失败: %w", err)
+		return "", fmt.Errorf("failed to write temporary file: %w", err)
 	}
 
-	// 原子重命名（保证文件完整性）
+	// Atomic rename (ensure file integrity)
 	if err := os.Rename(tmpFilePath, filePath); err != nil {
-		_ = os.Remove(tmpFilePath) // 清理临时文件
-		return "", fmt.Errorf("重命名文件失败: %w", err)
+		_ = os.Remove(tmpFilePath) // Clean up temporary file
+		return "", fmt.Errorf("failed to rename file: %w", err)
 	}
 
 	return report.ReportID, nil
 }
 
-// Get 根据VMID读取最新的上报数据
-// 逻辑：遍历VMID相关文件，按时间戳排序取最新的一个
+// Get reads latest report data by VMID
+// Logic: iterate VMID-related files, sort by timestamp and pick the latest
 func (fs *FileStorage) Get(vmID, pre string) (*model.VMReport, error) {
 	if vmID == "" {
-		return nil, errors.New("VMID不能为空")
+		return nil, errors.New("VMID cannot be empty")
 	}
 
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 
-	// 遍历目录下所有VMID相关的文件
+	// Iterate all VMID-related files in directory
 	files, err := os.ReadDir(fs.storageDir)
 	if err != nil {
-		return nil, fmt.Errorf("读取存储目录失败: %w", err)
+		return nil, fmt.Errorf("failed to read storage directory: %w", err)
 	}
 
 	var latestFile os.DirEntry
 	var latestTimestamp int64 = -1
 
-	// 筛选VMID相关文件并找最新的
+	// Filter VMID-related files and find the latest
 	for _, file := range files {
 		if file.IsDir() {
 			continue
 		}
 
 		name := file.Name()
-		// 匹配规则：VMID_数字.json
+		// Matching rule: VMID_number.json
 		//if len(name) < len(vmID)+2 || !filepath.HasSuffix(name, ".json") {
 		//	continue
 		//}
 
-		// 拆分文件名：VMID_时间戳.json
+		// Split filename: VMID_timestamp.json
 		prefix := fmt.Sprintf("%s_", vmID)
 		if !filepath.HasPrefix(name, prefix) {
 			continue
 		}
 
-		// 提取时间戳
-		timestampStr := name[len(prefix) : len(name)-5] // 去掉.json后缀
+		// Extract timestamp
+		timestampStr := name[len(prefix) : len(name)-5] // Remove .json suffix
 		timestamp, err := strconv.ParseInt(timestampStr, 10, 64)
 		if err != nil {
-			continue // 跳过非法格式文件
+			continue // Skip invalid format files
 		}
 
-		// 记录最新文件
+		// Record latest file
 		if timestamp > latestTimestamp {
 			latestTimestamp = timestamp
 			latestFile = file
 		}
 	}
 
-	// 无匹配文件
+	// No matching file
 	if latestFile == nil {
-		return nil, fmt.Errorf("VM[%s]的上报文件不存在", vmID)
+		return nil, fmt.Errorf("report file for VM[%s] does not exist", vmID)
 	}
 
-	// 读取最新文件
+	// Read latest file
 	filePath := filepath.Join(fs.storageDir, latestFile.Name())
 	data, err := os.ReadFile(filePath)
 	if err != nil {
-		return nil, fmt.Errorf("读取文件失败: %w", err)
+		return nil, fmt.Errorf("failed to read file: %w", err)
 	}
 
-	// 反序列化
+	// Deserialize
 	var report model.VMReport
 	if err := json.Unmarshal(data, &report); err != nil {
-		return nil, fmt.Errorf("JSON反序列化失败: %w", err)
+		return nil, fmt.Errorf("JSON deserialization failed: %w", err)
 	}
 
 	return &report, nil
 }
 
-// Save 兼容API层（内部调用Put）
+// Save is API-compatible wrapper (internally calls Put)
 func (fs *FileStorage) Save(report *model.VMReport, pre string) (string, error) {
 	return fs.Put(report, pre)
 }
 
-// Close 关闭存储（停止定时清理）
+// Close stops storage (stop periodic cleanup)
 func (fs *FileStorage) Close() {
 	if fs.cleanupTicker != nil {
 		fs.cleanupTicker.Stop()
 	}
 }
 
-// -------------------------- 私有方法：过期文件清理 --------------------------
-// startCleanupWorker 启动后台清理协程
+// -------------------------- Private methods: expired file cleanup --------------------------
+// startCleanupWorker starts background cleanup goroutine
 func (fs *FileStorage) startCleanupWorker(pre string) {
 	defer fs.cleanupTicker.Stop()
 
 	for range fs.cleanupTicker.C {
 		if err := fs.cleanupExpiredFiles(pre); err != nil {
-			fs.l.Error("清理过期文件失败", slog.String("pre", pre), slog.Any("err", err))
+			fs.l.Error("failed to cleanup expired files", slog.String("pre", pre), slog.Any("err", err))
 		}
 	}
 }
 
-// cleanupExpiredFiles 清理过期文件
+// cleanupExpiredFiles cleans up expired files
 func (fs *FileStorage) cleanupExpiredFiles(pre string) error {
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 
 	files, err := os.ReadDir(fs.storageDir)
 	if err != nil {
-		return fmt.Errorf("读取目录失败: %w", err)
+		return fmt.Errorf("failed to read directory: %w", err)
 	}
 
 	expireTime := time.Now().Add(-fs.expireDuration)
 
-	// 遍历并删除过期文件
+	// Iterate and delete expired files
 	for _, file := range files {
 		if file.IsDir() {
 			continue
 		}
 
-		// 只处理JSON文件
+		// Only process JSON files
 		//if !filepath.HasSuffix(file.Name(), ".json") {
 		//	continue
 		//}
 
-		// 获取文件修改时间
+		// Get file modification time
 		fileInfo, err := file.Info()
 		if err != nil {
-			fs.l.Error("获取文件信息失败", slog.String("pre", pre),
+			fs.l.Error("failed to get file info", slog.String("pre", pre),
 				slog.String("fileName", file.Name()), slog.Any("err", err))
 			continue
 		}
 
-		// 判断是否过期
+		// Check if expired
 		if fileInfo.ModTime().Before(expireTime) {
 			filePath := filepath.Join(fs.storageDir, file.Name())
 			if err := os.Remove(filePath); err != nil {
-				fs.l.Error("删除过期文件失败", slog.String("pre", pre),
+				fs.l.Error("failed to delete expired file", slog.String("pre", pre),
 					slog.String("filePath", filePath), slog.Any("err", err))
 			} else {
-				fs.l.Info("清理过期文件", slog.String("pre", pre),
+				fs.l.Info("cleaned up expired file", slog.String("pre", pre),
 					slog.String("filePath", filePath))
 			}
 		}
@@ -244,51 +244,51 @@ func (fs *FileStorage) cleanupExpiredFiles(pre string) error {
 	return nil
 }
 
-// GetAll 读取存储目录下所有有效VM上报文件，直接返回原始VMReport切片
+// GetAll reads all valid VM report files from storage directory, returns raw VMReport slice
 func (fs *FileStorage) GetAll(logPre string) ([]*model.VMReport, error) {
-	// 复用你提供的：加读锁保证并发安全
+	// Add read lock for concurrent safety
 	fs.mu.RLock()
 	defer fs.mu.RUnlock()
 
-	// 复用你提供的：读取目录下所有文件
+	// Read all files in directory
 	files, err := os.ReadDir(fs.storageDir)
 	if err != nil {
-		return nil, fmt.Errorf("读取目录失败: %w", err)
+		return nil, fmt.Errorf("failed to read directory: %w", err)
 	}
 
-	// 初始化VMReport切片（避免返回nil，保持代码严谨性）
+	// Initialize VMReport slice (avoid returning nil, keep code robust)
 	var reports []*model.VMReport
 
-	// 复用你提供的：遍历文件，跳过目录
+	// Iterate files, skip directories
 	for _, file := range files {
 		if file.IsDir() {
 			continue
 		}
 
-		// 补充：获取文件名
+		// Get filename
 		fileName := file.Name()
 
-		// 补充：读取文件内容
+		// Read file content
 		filePath := filepath.Join(fs.storageDir, fileName)
 		data, err := os.ReadFile(filePath)
 		if err != nil {
-			fs.l.Warn("读取文件内容失败，跳过该文件", slog.String("pre", logPre),
+			fs.l.Warn("failed to read file content, skipping", slog.String("pre", logPre),
 				slog.String("file_name", fileName))
 			continue
 		}
 
-		// 补充：JSON反序列化为原始VMReport
+		// Deserialize JSON to raw VMReport
 		var report model.VMReport
 		if err := json.Unmarshal(data, &report); err != nil {
-			fs.l.Warn("JSON反序列化失败，跳过该文件", slog.String("pre", logPre),
+			fs.l.Warn("JSON deserialization failed, skipping", slog.String("pre", logPre),
 				slog.String("file_name", fileName))
 			continue
 		}
 
-		// 补充：添加到原始VMReport切片
+		// Add to raw VMReport slice
 		reports = append(reports, &report)
 	}
 
-	// 直接返回原始VMReport切片
+	// Return raw VMReport slice directly
 	return reports, nil
 }
