@@ -2,11 +2,10 @@ package util
 
 import (
 	"fmt"
+	"gopkg.in/yaml.v3"
 	"log/slog"
 	"os"
 	"path/filepath"
-
-	"gopkg.in/yaml.v3"
 )
 
 var Config_ *Config
@@ -30,7 +29,7 @@ func ReadYamlConfig(logger *slog.Logger) (*Config, error) {
 	configPath := filepath.Join(exeDir, "config.yaml") // Join path to config.yaml at same level
 
 	// 2. Verify config file exists
-	if _, err := os.Stat(configPath); os.IsNotExist(err) {
+	if _, err = os.Stat(configPath); os.IsNotExist(err) {
 		return nil, fmt.Errorf("config file not found: %s (ensure config.yaml is in same directory)", configPath)
 	}
 
@@ -42,7 +41,7 @@ func ReadYamlConfig(logger *slog.Logger) (*Config, error) {
 
 	// 4. Parse yaml to struct
 	var config Config
-	if err := yaml.Unmarshal(content, &config); err != nil {
+	if err = yaml.Unmarshal(content, &config); err != nil {
 		return nil, fmt.Errorf("yaml parse failed: %w", err)
 	}
 

@@ -45,7 +45,7 @@ func GetProbeTasks(pre, controlHost string) ([]ProbeTask, error) {
 	}
 
 	// 4. Parse JSON
-	if err := json.Unmarshal(body, &serverResp); err != nil {
+	if err = json.Unmarshal(body, &serverResp); err != nil {
 		return nil, fmt.Errorf("json parse failed: %w", err)
 	}
 
