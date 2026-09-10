@@ -2,16 +2,16 @@ package api
 
 import (
 	"bytes"
+	"client-plugin/config"
+	"client-plugin/upload"
+	"client-plugin/upload/base"
+	"client-plugin/util"
 	"encoding/json"
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"io"
 	"log/slog"
 	"net/http"
-	"rigel-client/config"
-	"rigel-client/upload"
-	"rigel-client/upload/base"
-	"rigel-client/util"
 	"strconv"
 	"time"
 )
@@ -69,7 +69,7 @@ func V1ClientUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Generate 5 random letters as unique request ID for log tracking
 		requestID := util.GenerateRandomLetters(5)
-		logger.Info("V2ClientUploadHandler start", slog.String("requestID", requestID))
+		logger.Info("V1ClientUploadHandler start", slog.String("requestID", requestID))
 
 		// 1. Parse request headers to build basic upload info (file name, storage path, client info, etc.)
 		// Return values: uploadInfo-upload core info; _ (ignored)-extended field; err-parse error
@@ -81,10 +81,10 @@ func V1ClientUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 		// 2. Call client direct upload to upload file to storage service (service C)
 		// UploadDirectImp: client direct upload implementation (differs from V1 proxy forwarding)
 		// Parameters: uploadInfo-upload info; UploadDirectImp-direct upload function; true-enable concurrency; requestID-request ID; logger-log instance
-		if err := upload.UploadFunc(true, fileSize, uploadInfo, upload.DirectImp,
+		if err = upload.UploadFunc(true, fileSize, uploadInfo, upload.DirectImp,
 			upload.RoutingInfo{}, false, requestID, logger); err != nil {
-			logger.Error("client direct upload failed", slog.String("requestID", requestID),
-				slog.Any("err", err))
+			logger.Error("client direct upload failed",
+				slog.String("requestID", requestID), slog.Any("err", err))
 			// Return 500 internal error with specific error message
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
@@ -92,12 +92,11 @@ func V1ClientUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 
 		// 3. Upload success, return standardized response
 		logger.Info("V2ClientUploadHandler success", slog.String("requestID", requestID),
-			slog.String("fileName", uploadInfo.File.FileName),
-			slog.String("objectName", uploadInfo.File.NewFileName))
+			slog.String("fileName", uploadInfo.File.FileName), slog.String("objectName", uploadInfo.File.NewFileName))
 		c.JSON(http.StatusOK, gin.H{
-			"message":    "upload by client success",  // Client direct upload success message
-			"file_name":  uploadInfo.File.FileName,    // Original file name
-			"objectName": uploadInfo.File.NewFileName, // Stored object name (may be renamed)
+			"message":     "upload by client success",  // Client direct upload success message
+			"file_name":   uploadInfo.File.FileName,    // Original file name
+			"object_name": uploadInfo.File.NewFileName, // Stored object name (may be renamed)
 		})
 	}
 }
@@ -131,7 +130,7 @@ func V1ProxyUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 		}
 
 		// 3. Upload file to service C
-		if err := upload.UploadFunc(false, fileSize, uploadInfo, upload.RedirectImp,
+		if err = upload.UploadFunc(false, fileSize, uploadInfo, upload.RedirectImp,
 			routingInfo, false, pre, logger); err != nil {
 			handleError(c, logger, pre, http.StatusInternalServerError, "upload to service C failed", err)
 			return
@@ -142,9 +141,9 @@ func V1ProxyUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 			slog.String("fileName", uploadInfo.File.FileName),
 			slog.String("objectName", uploadInfo.File.NewFileName))
 		c.JSON(http.StatusOK, gin.H{
-			"message":    "upload by proxy success",
-			"file_name":  uploadInfo.File.FileName,
-			"objectName": uploadInfo.File.NewFileName,
+			"message":     "upload by proxy success",
+			"file_name":   uploadInfo.File.FileName,
+			"object_name": uploadInfo.File.NewFileName,
 		})
 	}
 }
@@ -196,7 +195,7 @@ func getRoutingInfoFromServiceControlPlane(uploadInfo base.UploadStruct, pre str
 
 	// Parse service B response
 	var apiResp ApiResponse
-	if err := json.Unmarshal(respBody, &apiResp); err != nil {
+	if err = json.Unmarshal(respBody, &apiResp); err != nil {
 		logger.Error("unmarshal service B response failed", slog.String("pre", pre),
 			slog.String("err", err.Error()))
 		return upload.RoutingInfo{}, err

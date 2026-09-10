@@ -1,14 +1,14 @@
 package main
 
 import (
+	"client-plugin/api"
+	"client-plugin/config"
+	"client-plugin/util"
 	"context"
 	"github.com/gin-gonic/gin"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"rigel-client/api"
-	"rigel-client/config"
-	"rigel-client/util"
 	"runtime"
 	"time"
 )
@@ -76,7 +76,7 @@ func main() {
 	slog.SetDefault(logger)
 
 	pre := util.GenerateRandomLetters(5)
-	logger.Info("rigel client", slog.String("pre", pre))
+	logger.Info("skyflow client", slog.String("pre", pre))
 
 	//config
 	config.Config_, err = config.ReadYamlConfig(logger)
@@ -92,9 +92,9 @@ func main() {
 	router.Use(AccessLogMiddleware(logger))
 	router.Use(gin.Recovery())
 	router.POST("/api/v1/proxy/upload", api.V1ProxyUploadHandler(logger))
-	router.POST("/api/v1/proxy/largefile/upload", api.V1ProxyLargeUploadHandler(logger))
+	//router.POST("/api/v1/proxy/largefile/upload", api.V1ProxyLargeUploadHandler(logger))
 	router.POST("/api/v1/client/upload", api.V1ClientUploadHandler(logger))
-	router.POST("/api/v1/client/largefile/upload", api.V1ClientLargeUploadHandler(logger))
+	//router.POST("/api/v1/client/largefile/upload", api.V1ClientLargeUploadHandler(logger))
 	router.POST("/api/v1/chunk/upload", api.ChunkUploadHandler(logger))
 	router.POST("/api/v1/chunk/merge", api.ChunkMergeHandler(logger))
 

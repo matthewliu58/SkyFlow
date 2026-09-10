@@ -1,9 +1,9 @@
 package split
 
 import (
+	"client-plugin/util"
 	"fmt"
 	"log/slog"
-	"rigel-client/util"
 	"strconv"
 	"time"
 )

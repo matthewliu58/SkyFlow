@@ -1,18 +1,18 @@
 package base
 
 import (
+	"client-plugin/config"
+	"client-plugin/upload/gcs"
+	gcsclient "client-plugin/upload/gcs-client"
+	"client-plugin/upload/local"
+	"client-plugin/upload/remote"
+	remoteclient "client-plugin/upload/remote-client"
+	"client-plugin/upload/s3"
+	s3client "client-plugin/upload/s3-client"
+	"client-plugin/util"
 	"context"
 	"io"
 	"log/slog"
-	"rigel-client/config"
-	"rigel-client/upload/gcs"
-	gcs_client "rigel-client/upload/gcs-client"
-	"rigel-client/upload/local"
-	"rigel-client/upload/remote"
-	remote_client "rigel-client/upload/remote-client"
-	"rigel-client/upload/s3"
-	s3_client "rigel-client/upload/s3-client"
-	"rigel-client/util"
 
 	"golang.org/x/time/rate"
 )
@@ -135,7 +135,7 @@ func InitInterface(clientB bool, us UploadStruct, pre string, logger *slog.Logge
 			return fo
 		}
 		if clientB {
-			fo.UploadFile = gcs_client.NewUpload(us.Proxy.LocalDir, gcp_.BucketName, config.Config_.GCPServiceAccount, pre, logger)
+			fo.UploadFile = gcsclient.NewUpload(us.Proxy.LocalDir, gcp_.BucketName, config.Config_.GCPServiceAccount, pre, logger)
 			fo.ComposeFile = gcs.NewCompose(gcp_.BucketName, config.Config_.GCPServiceAccount, pre, logger)
 		} else {
 			fo.UploadFile = gcs.NewUpload(us.Proxy.LocalDir, gcp_.BucketName, gcp_.Token, config.Config_.GCPServiceAccount, pre, logger)
@@ -149,7 +149,7 @@ func InitInterface(clientB bool, us UploadStruct, pre string, logger *slog.Logge
 			return fo
 		}
 		if clientB {
-			fo.UploadFile = s3_client.NewUpload(us.Proxy.LocalDir, aws_.BucketName, aws_.Region,
+			fo.UploadFile = s3client.NewUpload(us.Proxy.LocalDir, aws_.BucketName, aws_.Region,
 				aws_.AccessKey, aws_.SecretKey, aws_.Endpoint, aws_.UsePathStyle, pre, logger)
 			fo.ComposeFile = s3.NewCompose(aws_.BucketName, aws_.Region,
 				aws_.AccessKey, aws_.SecretKey, aws_.Endpoint, aws_.UsePathStyle, pre, logger)
@@ -166,7 +166,7 @@ func InitInterface(clientB bool, us UploadStruct, pre string, logger *slog.Logge
 			return fo
 		}
 		if clientB {
-			fo.UploadFile = remote_client.NewUpload(ck_.Upload, us.Proxy.LocalDir, pre, logger)
+			fo.UploadFile = remoteclient.NewUpload(ck_.Upload, us.Proxy.LocalDir, pre, logger)
 			fo.ComposeFile = remote.NewCompose(ck_.Merge, true, pre, logger)
 		} else {
 			fo.UploadFile = remote.NewUpload(us.Proxy.LocalDir, ck_.Upload, pre, logger)

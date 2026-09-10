@@ -25,7 +25,7 @@ func ExtractChunkFromInterface(obj interface{}, pre string, logger *slog.Logger)
 
 	// Then deserialize to Chunk
 	var ck Chunk
-	if err := json.Unmarshal(data, &ck); err != nil {
+	if err = json.Unmarshal(data, &ck); err != nil {
 		logger.Error("unmarshal to Chunk failed", slog.String("pre", pre), slog.Any("err", err))
 		return nil
 	}

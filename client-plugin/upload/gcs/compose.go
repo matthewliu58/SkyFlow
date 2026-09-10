@@ -152,7 +152,7 @@ func (c *Compose) ComposeFile(
 			}
 
 			// Execute compose operation
-			if _, err := bkt.Object(tmpObjectName).ComposerFrom(objs...).Run(ctx); err != nil {
+			if _, err = bkt.Object(tmpObjectName).ComposerFrom(objs...).Run(ctx); err != nil {
 				logger.Error("compose temp object failed",
 					slog.String("pre", pre),
 					slog.String("tmpObjectName", tmpObjectName),
@@ -176,7 +176,7 @@ func (c *Compose) ComposeFile(
 	}
 
 	// 3. Multi-file compose final step: temp file -> final file
-	if err := finalizeObject(ctx, bkt, current[0], objectName); err != nil {
+	if err = finalizeObject(ctx, bkt, current[0], objectName); err != nil {
 		logger.Error("finalize object failed", slog.String("pre", pre), slog.Any("err", err))
 		return fmt.Errorf("finalize object failed: %w", err)
 	}

@@ -139,7 +139,7 @@ func (u *Upload) UploadFile(
 	defer f.Close()
 
 	// Keep original blocking io.Copy, wait for copy completion
-	if _, err := io.Copy(wc, f); err != nil {
+	if _, err = io.Copy(wc, f); err != nil {
 		logger.Error("Failed to copy local file to bucket",
 			slog.String("pre", pre),
 			slog.String("localFilePath", localFilePath),

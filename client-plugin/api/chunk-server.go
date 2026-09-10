@@ -1,13 +1,13 @@
 package api
 
 import (
+	"client-plugin/util"
 	"github.com/gin-gonic/gin"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-	"rigel-client/util"
 )
 
 // Core header constants
@@ -46,15 +46,17 @@ func ChunkUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 		// 2. Get uploaded chunk file
 		file, _, err := c.Request.FormFile("file")
 		if err != nil {
-			logger.Error("ChunkUploadHandler get chunk file failed", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("ChunkUploadHandler get chunk file failed",
+				slog.String("pre", pre), slog.Any("err", err))
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Get chunk file failed: " + err.Error()})
 			return
 		}
 		defer file.Close()
 
 		// 3. Ensure local directory exists
-		if err := os.MkdirAll(LocalBaseDir, 0755); err != nil {
-			logger.Error("ChunkUploadHandler create base dir failed", slog.String("pre", pre), slog.Any("err", err))
+		if err = os.MkdirAll(LocalBaseDir, 0755); err != nil {
+			logger.Error("ChunkUploadHandler create base dir failed",
+				slog.String("pre", pre), slog.Any("err", err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Create local dir failed: " + err.Error()})
 			return
 		}
@@ -63,8 +65,9 @@ func ChunkUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 		chunkPath := filepath.Join(LocalBaseDir, chunkName)
 
 		// 5. Save chunk file
-		if err := SaveFileChunk(file, chunkPath, pre, logger); err != nil {
-			logger.Error("ChunkUploadHandler save chunk failed", slog.String("pre", pre), slog.Any("err", err))
+		if err = SaveFileChunk(file, chunkPath, pre, logger); err != nil {
+			logger.Error("ChunkUploadHandler save chunk failed",
+				slog.String("pre", pre), slog.Any("err", err))
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Save chunk failed: " + err.Error()})
 			return
 		}
@@ -87,12 +90,14 @@ func ChunkUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 // ChunkMergeHandler chunk merge handler (merge in sender-specified order)
 func ChunkMergeHandler(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
+
 		pre := util.GenerateRandomLetters(5)
 		logger.Info("ChunkMergeHandler start", slog.String("pre", pre))
 
 		var req util.ChunkMergeRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			logger.Error("ChunkMergeHandler bind json failed", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("ChunkMergeHandler bind json failed",
+				slog.String("pre", pre), slog.Any("err", err))
 			c.JSON(http.StatusBadRequest, gin.H{"error": "Bind json failed: " + err.Error()})
 			return
 		}
@@ -100,7 +105,8 @@ func ChunkMergeHandler(logger *slog.Logger) gin.HandlerFunc {
 		// 1. Get header parameters
 		finalFileName := c.GetHeader(util.HeaderFileName)
 		if finalFileName == "" || len(req.ChunkNames) <= 0 {
-			logger.Error("ChunkMergeHandler missing header", slog.String("pre", pre), slog.Any("req", req))
+			logger.Error("ChunkMergeHandler missing header",
+				slog.String("pre", pre), slog.Any("req", req))
 			c.JSON(http.StatusBadRequest, gin.H{
 				"error": "Missing required headers: " + util.HeaderFileName + "/" + HeaderChunkNames,
 			})
@@ -128,7 +134,8 @@ func ChunkMergeHandler(logger *slog.Logger) gin.HandlerFunc {
 
 		// 5. Execute chunk merge
 		if err := MergeFileChunks(mergeCfg, pre, logger); err != nil {
-			logger.Error("ChunkMergeHandler merge failed", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("ChunkMergeHandler merge failed",
+				slog.String("pre", pre), slog.Any("err", err))
 			c.JSON(http.StatusInternalServerError, gin.H{
 				"code":  500,
 				"error": "Merge chunks failed: " + err.Error(),
@@ -184,9 +191,11 @@ func SaveFileChunk(chunkFile io.Reader, chunkPath string, pre string, logger *sl
 
 // MergeFileChunks merges chunks in sender-specified order (fixes single chunk overwrite, simplifies rename)
 func MergeFileChunks(cfg ChunkMergeConfig, pre string, logger *slog.Logger) error {
+
 	// 1. Validate parameters
 	if cfg.BaseDir == "" || cfg.FinalFileName == "" || len(cfg.ChunkNames) == 0 {
-		logger.Error("MergeFileChunks invalid config", slog.String("pre", pre), slog.Any("cfg", cfg))
+		logger.Error("MergeFileChunks invalid config",
+			slog.String("pre", pre), slog.Any("cfg", cfg))
 		return os.ErrInvalid
 	}
 
@@ -227,7 +236,8 @@ func MergeFileChunks(cfg ChunkMergeConfig, pre string, logger *slog.Logger) erro
 		// Rename succeeded and delete chunks configured → no extra deletion needed (original file no longer exists after rename)
 		logger.Info("MergeFileChunks rename single chunk success",
 			slog.String("pre", pre), slog.String("from", chunkPath), slog.String("to", finalPath))
-		logger.Info("MergeFileChunks success (single chunk)", slog.String("pre", pre), slog.String("finalPath", finalPath))
+		logger.Info("MergeFileChunks success (single chunk)",
+			slog.String("pre", pre), slog.String("finalPath", finalPath))
 		return nil
 	}
 
@@ -243,10 +253,9 @@ func MergeFileChunks(cfg ChunkMergeConfig, pre string, logger *slog.Logger) erro
 	for idx, chunkName := range cfg.ChunkNames {
 		chunkPath := filepath.Join(cfg.BaseDir, chunkName)
 
-		if _, err := os.Stat(chunkPath); os.IsNotExist(err) {
+		if _, err = os.Stat(chunkPath); os.IsNotExist(err) {
 			logger.Error("MergeFileChunks chunk not exist", slog.String("pre", pre),
-				slog.Int("mergeOrder", idx),
-				slog.String("chunkName", chunkName),
+				slog.Int("mergeOrder", idx), slog.String("chunkName", chunkName),
 				slog.String("chunkPath", chunkPath))
 			return err
 		}
@@ -254,8 +263,7 @@ func MergeFileChunks(cfg ChunkMergeConfig, pre string, logger *slog.Logger) erro
 		chunkFile, err := os.Open(chunkPath)
 		if err != nil {
 			logger.Error("MergeFileChunks open chunk failed", slog.String("pre", pre),
-				slog.Int("mergeOrder", idx),
-				slog.String("chunkName", chunkName),
+				slog.Int("mergeOrder", idx), slog.String("chunkName", chunkName),
 				slog.Any("err", err))
 			return err
 		}
@@ -263,8 +271,7 @@ func MergeFileChunks(cfg ChunkMergeConfig, pre string, logger *slog.Logger) erro
 		if _, err := io.Copy(finalFile, chunkFile); err != nil {
 			chunkFile.Close()
 			logger.Error("MergeFileChunks copy chunk failed", slog.String("pre", pre),
-				slog.Int("mergeOrder", idx),
-				slog.String("chunkName", chunkName),
+				slog.Int("mergeOrder", idx), slog.String("chunkName", chunkName),
 				slog.Any("err", err))
 			return err
 		}
@@ -278,8 +285,7 @@ func MergeFileChunks(cfg ChunkMergeConfig, pre string, logger *slog.Logger) erro
 		}
 
 		logger.Info("MergeFileChunks processed chunk", slog.String("pre", pre),
-			slog.Int("mergeOrder", idx),
-			slog.String("chunkName", chunkName))
+			slog.Int("mergeOrder", idx), slog.String("chunkName", chunkName))
 	}
 
 	logger.Info("MergeFileChunks success", slog.String("pre", pre), slog.String("finalPath", finalPath))

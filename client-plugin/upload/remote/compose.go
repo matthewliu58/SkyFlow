@@ -2,13 +2,13 @@ package remote
 
 import (
 	"bytes"
+	"client-plugin/util"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
 	"log/slog"
 	"net/http"
-	"rigel-client/util"
 	"time"
 )
 

@@ -1,10 +1,10 @@
 package upload
 
 import (
+	"client-plugin/upload/base"
+	"client-plugin/upload/split"
 	"fmt"
 	"log/slog"
-	"rigel-client/upload/base"
-	"rigel-client/upload/split"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -98,7 +98,8 @@ func RedirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	select {
 	case <-ctx.Done():
 		finalErr = fmt.Errorf("ctx canceled before update success state: %w", ctx.Err())
-		logger.Error("UploadDirectImp canceled", slog.String("pre", pre), slog.String("index", task.Index), slog.Any("err", finalErr))
+		logger.Error("UploadDirectImp canceled", slog.String("pre", pre),
+			slog.String("index", task.Index), slog.Any("err", finalErr))
 		return finalErr
 	default:
 	}

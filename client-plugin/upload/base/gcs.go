@@ -21,7 +21,7 @@ func ExtractGCPFromInterface(obj interface{}, pre string, logger *slog.Logger) *
 
 	// 2. Then deserialize to GCP
 	var gcp GCP
-	if err := json.Unmarshal(data, &gcp); err != nil {
+	if err = json.Unmarshal(data, &gcp); err != nil {
 		logger.Error("unmarshal to GCP failed", slog.Any("pre", pre), slog.Any("err", err))
 		return nil
 	}

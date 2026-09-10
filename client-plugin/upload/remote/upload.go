@@ -1,6 +1,8 @@
 package remote
 
 import (
+	limitrate "client-plugin/limit-rate"
+	"client-plugin/util"
 	"context"
 	"fmt"
 	"io"
@@ -8,8 +10,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	limit_rate "rigel-client/limit-rate"
-	"rigel-client/util"
 	"strings"
 	"time"
 
@@ -109,7 +109,7 @@ func (u *Upload) UploadFile(
 	}
 
 	// ---------------------- 3. Rate limit wrap Reader ----------------------
-	rateLimitedBody := limit_rate.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
+	rateLimitedBody := limitrate.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
 	logger.Info("rate limiter applied to reader", slog.String("pre", pre))
 
 	// ---------------------- 4. Parse hops and construct URL ----------------------

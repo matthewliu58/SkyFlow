@@ -30,7 +30,7 @@ func ExtractAWSFromInterface(iface interface{}, pre string, logger *slog.Logger)
 
 	// 2. Deserialize to AWSConfig
 	var awsCfg AWSConfig
-	if err := json.Unmarshal(data, &awsCfg); err != nil {
+	if err = json.Unmarshal(data, &awsCfg); err != nil {
 		logger.Error("unmarshal to AWSConfig failed", slog.String("pre", pre), slog.Any("err", err))
 		return nil
 	}

@@ -105,11 +105,11 @@ func HandleRoutingWatchEvent(
 	switch eventType {
 	case "CREATE", "UPDATE":
 		r.AddNode(&tel, logPre)
-		r.DumpGraph(logPre)
+		//r.DumpGraph(logPre)
 
 	case "DELETE":
 		r.RemoveNode(tel.PublicIP, logPre)
-		r.DumpGraph(logPre)
+		//r.DumpGraph(logPre)
 
 	default:
 		logger.Warn("[WATCH] UNKNOWN eventType",
@@ -170,9 +170,8 @@ func main() {
 		return
 	}
 	uu := util.Config_
-	b, _ := json.Marshal(uu)
 	logger.Info("Config file loaded successfully", slog.String("pre", logPre),
-		slog.String("config", string(b)))
+		slog.Any("config", uu))
 	envoy_manager.EnvoyPath = uu.EnvoyPath
 	envoy_manager.EnvoyLog = uu.EnvoyLog
 	scaling.InitScalingConfig()
@@ -241,13 +240,13 @@ func main() {
 		logger.Info("Full prefix info retrieved successfully", slog.String("pre", logPre), slog.Any("nodeMap", nodeMap))
 		for k, nodeJson := range nodeMap {
 			var tel storage.NetworkTelemetry
-			if err := json.Unmarshal([]byte(nodeJson), &tel); err != nil {
+			if err = json.Unmarshal([]byte(nodeJson), &tel); err != nil {
 				logger.Warn("Failed to parse node JSON, skipping", slog.String("pre", logPre),
 					slog.String("ip", k), slog.Any("err", err))
 				continue
 			}
 			r.AddNode(&tel, logPre)
-			r.DumpGraph(logPre)
+			//r.DumpGraph(logPre)
 		}
 	}
 

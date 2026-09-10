@@ -2,15 +2,15 @@ package api
 
 import (
 	"bytes"
+	"client-plugin/upload"
+	"client-plugin/upload/base"
+	"client-plugin/util"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
 	"log/slog"
 	"net/http"
-	"rigel-client/upload"
-	"rigel-client/upload/base"
-	"rigel-client/util"
 	"sync"
 	"time"
 

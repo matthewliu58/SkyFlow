@@ -1,6 +1,9 @@
 package upload
 
 import (
+	"client-plugin/upload/base"
+	"client-plugin/upload/split"
+	"client-plugin/util"
 	"context"
 	"errors"
 	"fmt"
@@ -8,9 +11,6 @@ import (
 	"io"
 	"log/slog"
 	"math/rand"
-	"rigel-client/upload/base"
-	"rigel-client/upload/split"
-	"rigel-client/util"
 	"time"
 )
 
@@ -40,10 +40,12 @@ const (
 	UploadTimeout           = 5 * time.Minute // Overall upload timeout duration
 	TaskSubmitRetryInterval = 1 * time.Second
 	ChunkSubmitDelay        = 100 * time.Millisecond
-	ChunkSizeInMemory       = 512 * 1024 * 1024 // 512MB
+	//ChunkSizeInMemory       = 512 * 1024 * 1024 // 512MB
 )
 
-type ChunkEventType int
+type (
+	ChunkEventType int
+)
 
 const (
 	ChunkExpired ChunkEventType = iota
@@ -510,7 +512,7 @@ func UploadFunc(
 		logger.Info("Function finished", slog.String("pre", pre), slog.String("newFileName", newFileName))
 	case <-ctx.Done():
 		// Timeout/cancel triggered
-		err := ctx.Err()
+		err = ctx.Err()
 		if errors.Is(err, context.DeadlineExceeded) {
 			logger.Warn("Timeout exit", slog.String("pre", pre), slog.String("newFileName", newFileName))
 			return fmt.Errorf("%w: %s", ErrUploadTimeout, newFileName)

@@ -1,12 +1,12 @@
 package config
 
 import (
+	"client-plugin/util"
 	"fmt"
 	"gopkg.in/yaml.v3"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"rigel-client/util"
 )
 
 var (

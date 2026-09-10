@@ -1,6 +1,9 @@
 package gcs
 
 import (
+	cfg "client-plugin/config"
+	limitrate "client-plugin/limit-rate"
+	"client-plugin/util"
 	"context"
 	"fmt"
 	"io"
@@ -8,9 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	cfg "rigel-client/config"
-	limit_rate "rigel-client/limit-rate"
-	"rigel-client/util"
 	"strings"
 	"time"
 
@@ -116,7 +116,7 @@ func (u *Upload) UploadFile(
 	}
 
 	// ---------------------- 3. Rate limit wrap Reader ----------------------
-	rateLimitedBody := limit_rate.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
+	rateLimitedBody := limitrate.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
 	logger.Info("rate limiter applied to reader", slog.String("pre", pre))
 
 	// ---------------------- 4. Parse hops and construct URL ----------------------
@@ -195,7 +195,6 @@ func (u *Upload) UploadFile(
 		return fmt.Errorf("new request: %w", err)
 	}
 
-	// 设置请求头
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set(util.HeaderXHops, hops)
@@ -204,7 +203,6 @@ func (u *Upload) UploadFile(
 	req.Header.Set(util.HeaderDestType, util.GCSCLoud)
 	logger.Info("HTTP request headers set", slog.String("pre", pre))
 
-	// 发送请求
 	client := &http.Client{Timeout: 1 * time.Minute}
 	logger.Info("Send HTTP request to proxy",
 		slog.String("pre", pre),
@@ -230,7 +228,7 @@ func (u *Upload) UploadFile(
 				slog.String("pre", pre),
 				slog.Any("err", readErr))
 		}
-		err := fmt.Errorf("upload failed: %d %s", resp.StatusCode, string(respBody))
+		err = fmt.Errorf("upload failed: %d %s", resp.StatusCode, string(respBody))
 		logger.Error("Upload to GCS by proxy failed",
 			slog.String("pre", pre),
 			slog.Int("statusCode", resp.StatusCode),

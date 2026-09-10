@@ -1,10 +1,10 @@
 package upload
 
 import (
+	"client-plugin/upload/base"
+	"client-plugin/upload/split"
 	"fmt"
 	"log/slog"
-	"rigel-client/upload/base"
-	"rigel-client/upload/split"
 	"time"
 
 	"golang.org/x/time/rate"
@@ -13,7 +13,8 @@ import (
 func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	rateLimiter *rate.Limiter, inMemory bool, pre string, logger *slog.Logger) error {
 
-	logger.Info("UploadDirectImp", slog.String("pre", pre), slog.String("index", task.Index)) // Optimization: only print index, avoid large task serialization
+	// Optimization: only print index, avoid large task serialization
+	logger.Info("UploadDirectImp", slog.String("pre", pre), slog.String("index", task.Index))
 
 	// First get the basic info of current chunk (avoid null pointer)
 	chunkVal, ok := task.Chunks.Get(task.Index)

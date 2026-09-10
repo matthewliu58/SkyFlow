@@ -1,13 +1,13 @@
 package remote
 
 import (
+	"client-plugin/util"
 	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"rigel-client/util"
 	"strings"
 	"time"
 
@@ -144,7 +144,7 @@ func (d *Download) DownloadFile(
 	logger.Info(fmt.Sprintf("Execute dd command (%s mode)", map[bool]string{true: "in-memory stream", false: "local disk"}[inMemory]),
 		slog.String("pre", pre),
 		slog.String("command", ddCmd))
-	if err := session.Start(ddCmd); err != nil {
+	if err = session.Start(ddCmd); err != nil {
 		session.Close()
 		client.Close()
 		return nil, fmt.Errorf("failed to start dd command: %w, command: %s", err, ddCmd)
@@ -172,7 +172,7 @@ func (d *Download) DownloadFile(
 
 	// ==================== Mode 2: inMemory=false -> Local disk write (fully compatible with original logic) ====================
 	// 11. Ensure local directory exists
-	if err := os.MkdirAll(d.localDir, 0755); err != nil {
+	if err = os.MkdirAll(d.localDir, 0755); err != nil {
 		session.Close()
 		client.Close()
 		return nil, fmt.Errorf("failed to create local directory: %w", err)
@@ -202,7 +202,7 @@ func (d *Download) DownloadFile(
 	}
 
 	// Wait for dd command to complete
-	if err := session.Wait(); err != nil {
+	if err = session.Wait(); err != nil {
 		logger.Warn("dd command completed with non-zero exit status",
 			slog.String("pre", pre),
 			slog.String("error", err.Error()))

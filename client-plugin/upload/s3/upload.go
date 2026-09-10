@@ -1,6 +1,8 @@
 package s3
 
 import (
+	limitrate "client-plugin/limit-rate"
+	"client-plugin/util"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -10,8 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	limit_rate "rigel-client/limit-rate"
-	"rigel-client/util"
 	"strings"
 	"time"
 
@@ -97,7 +97,7 @@ func (u *Upload) UploadFile(
 		proxyReader = f
 	}
 
-	rateLimitedBody := limit_rate.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
+	rateLimitedBody := limitrate.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
 
 	hopList := strings.Split(hops, ",")
 	firstHop := hopList[0]

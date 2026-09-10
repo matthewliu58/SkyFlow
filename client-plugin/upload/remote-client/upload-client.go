@@ -2,6 +2,7 @@ package remote_client
 
 import (
 	"bytes"
+	"client-plugin/util"
 	"context"
 	"fmt"
 	"io"
@@ -10,7 +11,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"rigel-client/util"
 	"time"
 
 	"golang.org/x/time/rate"

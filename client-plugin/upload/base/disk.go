@@ -28,7 +28,7 @@ func ExtractSourceDiskFromInterface(obj interface{}, pre string, logger *slog.Lo
 
 	// 2. Deserialize to struct
 	var sd SourceDisk
-	if err := json.Unmarshal(data, &sd); err != nil {
+	if err = json.Unmarshal(data, &sd); err != nil {
 		logger.Error("unmarshal to SourceDisk failed", slog.String("pre", pre), slog.Any("err", err))
 		return nil
 	}
