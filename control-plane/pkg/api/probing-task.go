@@ -41,25 +41,25 @@ type CloudStorageTarget struct {
 }
 
 func LoadCloudStorageTargetsFromExeDir() (map[string]CloudStorageTarget, error) {
-	// 1. 获取可执行文件路径
+	// 1. Get executable file path
 	exePath, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("get executable path failed: %w", err)
 	}
 
-	// 2. 解析可执行文件所在目录
+	// 2. Resolve the directory containing the executable
 	exeDir := filepath.Dir(exePath)
 
-	// 3. 拼出配置文件完整路径
+	// 3. Build the full path of the config file
 	targetFile := filepath.Join(exeDir, probeTargets)
 
-	// 4. 读取文件
+	// 4. Read the file
 	data, err := os.ReadFile(targetFile)
 	if err != nil {
 		return nil, fmt.Errorf("read cloud storage targets file failed (%s): %w", targetFile, err)
 	}
 
-	// 5. 反序列化 JSON
+	// 5. Deserialize JSON
 	var targets []CloudStorageTarget
 	if err := json.Unmarshal(data, &targets); err != nil {
 		return nil, fmt.Errorf("unmarshal cloud storage targets failed: %w", err)
@@ -81,8 +81,8 @@ func NewNodeProbeAPIHandler(cli *clientv3.Client, logger *slog.Logger) *NodeProb
 	}
 }
 
-// GetProbeTasks 处理 GET /api/v1/probe/tasks
-// 返回当前所有节点的探测任务信息
+// GetProbeTasks handles GET /api/v1/probe/tasks
+// Returns the current probing tasks for all nodes
 func (h *NodeProbeAPIHandler) GetProbeTasks(c *gin.Context) {
 	resp := model.ApiResponse{
 		Code: 500,
