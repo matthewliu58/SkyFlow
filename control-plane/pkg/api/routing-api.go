@@ -36,7 +36,7 @@ func (h *UserRoutingAPIHandler) GetUserRoute(c *gin.Context) {
 
 	resp := model.ApiResponse{
 		Code: 500,
-		Msg:  "服务端内部错误",
+		Msg:  "Internal server error",
 		Data: nil,
 	}
 
