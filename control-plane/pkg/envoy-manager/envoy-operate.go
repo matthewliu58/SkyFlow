@@ -339,9 +339,22 @@ func (o *EnvoyOperator) GetCurrentConfig() (*EnvoyGlobalConfig, error) {
 		return nil, errors.New("global config not initialized")
 	}
 
-	// Return copy: prevent external modification of original pointer (optional, enhanced security)
-	cfgCopy := *o.GlobalCfg
-	return &cfgCopy, nil
+	// Deep copy: copy scalar fields and reallocate slices so the caller
+	// cannot mutate the operator's internal config (including slice elements).
+	cfgCopy := &EnvoyGlobalConfig{
+		AdminPort: o.GlobalCfg.AdminPort,
+		PathBase:  o.GlobalCfg.PathBase,
+	}
+	if o.GlobalCfg.TargetAddrs != nil {
+		cfgCopy.TargetAddrs = make([]EnvoyTargetAddr, len(o.GlobalCfg.TargetAddrs))
+		copy(cfgCopy.TargetAddrs, o.GlobalCfg.TargetAddrs)
+	}
+	if o.GlobalCfg.Ports != nil {
+		cfgCopy.Ports = make([]EnvoyPortConfig, len(o.GlobalCfg.Ports))
+		copy(cfgCopy.Ports, o.GlobalCfg.Ports)
+	}
+
+	return cfgCopy, nil
 }
 
 // StartFirstEnvoy starts Envoy for the first time (epoch=0)
