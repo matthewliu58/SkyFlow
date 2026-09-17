@@ -17,16 +17,18 @@ import (
 // VmReceiveAPIHandler handles VM report data
 // Responsibilities: parse report requests, validate parameters, call storage layer, return unified response
 type VmReceiveAPIHandler struct {
-	storage    storage.Storage // Injected file storage implementation (dependency inversion, decoupling concrete storage)
-	logger     *slog.Logger
-	activityVM *util.SafeMap
+	storage storage.Storage // Injected file storage implementation (dependency inversion, decoupling concrete storage)
+	logger  *slog.Logger
+	// activityVM *util.SafeMap // reserved: tracks recently reported VMs (see PostVMReceive)
 }
 
 // NewVmReceiveAPIHandler initializes the handler
 // Parameter: storage layer implementation instance
 // Returns: initialized handler pointer
 func NewVmReceiveAPIHandler(s storage.Storage, l *slog.Logger) *VmReceiveAPIHandler {
-	return &VmReceiveAPIHandler{storage: s, logger: l, activityVM: util.NewSafeMap()}
+	h := &VmReceiveAPIHandler{storage: s, logger: l}
+	// h.activityVM = util.NewSafeMap() // reserved: tracks recently reported VMs
+	return h
 }
 
 // PostVMReceive handles POST /api/v1/vm/receive requests
@@ -119,8 +121,7 @@ func (h *VmReceiveAPIHandler) PostVMReceive(c *gin.Context) {
 		return
 	}
 
-	// Save recently updated VM list, mainly tracking CollectTime for VMs reported in the last 10 seconds
-	h.activityVM.Set(reportData.VMID, reportData)
+	// h.activityVM.Set(reportData.VMID, reportData) // reserved: track recently reported VM (last ~10s)
 
 	// 7. Construct success response (outer ApiResponse + inner Data=populated VMReport)
 	resp.Code = 200
