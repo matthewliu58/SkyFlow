@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -34,6 +35,8 @@ type FileStorage struct {
 	mu             sync.RWMutex  // RWMutex for concurrent safety
 	cleanupTicker  *time.Ticker  // Ticker for periodic expired file cleanup
 	expireDuration time.Duration // File expiration duration (default 5 minutes)
+	done           chan struct{} // Signal channel to stop the cleanup goroutine
+	closeOnce      sync.Once     // Ensure Close is idempotent (avoid double close panic)
 	l              *slog.Logger
 }
 
@@ -53,6 +56,7 @@ func NewFileStorage(storageDir string, expireMinutes int, pre string, l *slog.Lo
 		storageDir:     storageDir,
 		expireDuration: expireDur,
 		cleanupTicker:  time.NewTicker(1 * time.Minute), // Clean up every minute
+		done:           make(chan struct{}),
 		l:              l,
 	}
 
@@ -178,29 +182,41 @@ func (fs *FileStorage) Save(report *model.VMReport, pre string) (string, error) 
 	return fs.Put(report, pre)
 }
 
-// Close stops storage (stop periodic cleanup)
+// Close stops storage (stop periodic cleanup). Idempotent.
 func (fs *FileStorage) Close() {
-	if fs.cleanupTicker != nil {
-		fs.cleanupTicker.Stop()
-	}
+	fs.closeOnce.Do(func() {
+		if fs.cleanupTicker != nil {
+			fs.cleanupTicker.Stop()
+		}
+		if fs.done != nil {
+			close(fs.done)
+		}
+	})
 }
 
 // -------------------------- Private methods: expired file cleanup --------------------------
-// startCleanupWorker starts background cleanup goroutine
+// startCleanupWorker starts background cleanup goroutine.
+// Exits cleanly when Close() closes the done channel.
 func (fs *FileStorage) startCleanupWorker(pre string) {
 	defer fs.cleanupTicker.Stop()
 
-	for range fs.cleanupTicker.C {
-		if err := fs.cleanupExpiredFiles(pre); err != nil {
-			fs.l.Error("failed to cleanup expired files", slog.String("pre", pre), slog.Any("err", err))
+	for {
+		select {
+		case <-fs.cleanupTicker.C:
+			if err := fs.cleanupExpiredFiles(pre); err != nil {
+				fs.l.Error("failed to cleanup expired files", slog.String("pre", pre), slog.Any("err", err))
+			}
+		case <-fs.done:
+			return
 		}
 	}
 }
 
-// cleanupExpiredFiles cleans up expired files
+// cleanupExpiredFiles cleans up expired files.
+// Uses the write lock so concurrent Get/GetAll reads are excluded while deleting.
 func (fs *FileStorage) cleanupExpiredFiles(pre string) error {
-	fs.mu.RLock()
-	defer fs.mu.RUnlock()
+	fs.mu.Lock()
+	defer fs.mu.Unlock()
 
 	files, err := os.ReadDir(fs.storageDir)
 	if err != nil {
@@ -244,7 +260,10 @@ func (fs *FileStorage) cleanupExpiredFiles(pre string) error {
 	return nil
 }
 
-// GetAll reads all valid VM report files from storage directory, returns raw VMReport slice
+// GetAll reads the latest VM report for each VM from the storage directory.
+// Because Put appends a new file per snapshot (never overwriting), historical
+// snapshots accumulate until expiry. GetAll deduplicates by VMID on CollectTime so
+// aggregation sees exactly one (latest) report per VM, not every stored snapshot.
 func (fs *FileStorage) GetAll(logPre string) ([]*model.VMReport, error) {
 	// Add read lock for concurrent safety
 	fs.mu.RLock()
@@ -256,39 +275,50 @@ func (fs *FileStorage) GetAll(logPre string) ([]*model.VMReport, error) {
 		return nil, fmt.Errorf("failed to read directory: %w", err)
 	}
 
-	// Initialize VMReport slice (avoid returning nil, keep code robust)
-	var reports []*model.VMReport
-
-	// Iterate files, skip directories
+	// Deduplicate by VMID, keeping only the latest report per VM
+	latestByVM := make(map[string]*model.VMReport)
 	for _, file := range files {
 		if file.IsDir() {
 			continue
 		}
-
-		// Get filename
-		fileName := file.Name()
+		// Only process JSON files (skip transient .tmp files)
+		if !strings.HasSuffix(file.Name(), ".json") {
+			continue
+		}
 
 		// Read file content
-		filePath := filepath.Join(fs.storageDir, fileName)
+		filePath := filepath.Join(fs.storageDir, file.Name())
 		data, err := os.ReadFile(filePath)
 		if err != nil {
 			fs.l.Warn("failed to read file content, skipping", slog.String("pre", logPre),
-				slog.String("file_name", fileName))
+				slog.String("file_name", file.Name()))
 			continue
 		}
 
-		// Deserialize JSON to raw VMReport
+		// Deserialize JSON to VMReport
 		var report model.VMReport
 		if err := json.Unmarshal(data, &report); err != nil {
 			fs.l.Warn("JSON deserialization failed, skipping", slog.String("pre", logPre),
-				slog.String("file_name", fileName))
+				slog.String("file_name", file.Name()))
 			continue
 		}
 
-		// Add to raw VMReport slice
-		reports = append(reports, &report)
+		// Use report.VMID as the dedup key (fallback to filename if empty)
+		vmID := report.VMID
+		if vmID == "" {
+			vmID = file.Name()
+		}
+		if existing, ok := latestByVM[vmID]; !ok || report.CollectTime.After(existing.CollectTime) {
+			r := report
+			latestByVM[vmID] = &r
+		}
 	}
 
-	// Return raw VMReport slice directly
+	// Build result slice from deduplicated latest reports
+	reports := make([]*model.VMReport, 0, len(latestByVM))
+	for _, r := range latestByVM {
+		reports = append(reports, r)
+	}
+
 	return reports, nil
 }
