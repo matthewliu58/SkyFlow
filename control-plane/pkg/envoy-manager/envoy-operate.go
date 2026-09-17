@@ -49,6 +49,13 @@ func (w *slogWriter) Write(p []byte) (n int, err error) {
 		return len(p), nil
 	}
 
+	// 2. Guard: if logger (logger1) is nil (e.g. not wired through API path),
+	//    skip slog forwarding to avoid nil dereference panic. Console output
+	//    (teeWriter.console) is unaffected.
+	if w.logger == nil {
+		return len(p), nil
+	}
+
 	// 2. Core: parse Envoy log real level
 	level, msg := parseEnvoyLogLevel(content)
 
