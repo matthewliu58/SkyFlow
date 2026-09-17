@@ -38,7 +38,7 @@ func (h *VmReceiveAPIHandler) PostVMReceive(c *gin.Context) {
 	// 1. Initialize response body (default failure, to be overwritten)
 	resp := model.ApiResponse{
 		Code: 500,
-		Msg:  "服务端内部错误",
+		Msg:  "Internal server error",
 		Data: nil,
 	}
 
