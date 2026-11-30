@@ -1,0 +1,92 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+)
+
+// safeBuffer lets the race detector tolerate gin's handler goroutine writes.
+type safeBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *safeBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *safeBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func newSourceLogger(buf *safeBuffer) *slog.Logger {
+	return slog.New(&SourceHandler{handler: slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo})})
+}
+
+func TestSourceHandler(t *testing.T) {
+	buf := &safeBuffer{}
+	logger := newSourceLogger(buf)
+
+	logger.Info("hello", slog.String("k", "v"))
+	out := buf.String()
+	if !strings.Contains(out, "file=main_test.go") || !strings.Contains(out, "func=") ||
+		!strings.Contains(out, "line=") || !strings.Contains(out, "k=v") {
+		t.Fatalf("source attrs missing: %s", out)
+	}
+
+	h := logger.Handler()
+	if !h.Enabled(context.Background(), slog.LevelInfo) || h.Enabled(context.Background(), slog.LevelDebug) {
+		t.Fatal("Enabled must delegate to the wrapped handler")
+	}
+
+	buf2 := &safeBuffer{}
+	withAttrs := slog.New(&SourceHandler{handler: slog.NewTextHandler(buf2, nil)}).With("a", "b")
+	withAttrs.Info("x")
+	if !strings.Contains(buf2.String(), "a=b") {
+		t.Fatalf("WithAttrs lost attrs: %s", buf2.String())
+	}
+
+	buf3 := &safeBuffer{}
+	withGroup := slog.New(&SourceHandler{handler: slog.NewTextHandler(buf3, nil)}).WithGroup("g")
+	withGroup.Info("x", "k", "v")
+	if !strings.Contains(buf3.String(), "g.k=v") {
+		t.Fatalf("WithGroup lost group: %s", buf3.String())
+	}
+}
+
+func TestAccessLogMiddleware(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	buf := &safeBuffer{}
+	logger := newSourceLogger(buf)
+
+	r := gin.New()
+	r.Use(AccessLogMiddleware(logger))
+	r.GET("/ping", func(c *gin.Context) { c.String(http.StatusCreated, "pong") })
+
+	req := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	req.Header.Set("User-Agent", "skyflow-test")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status = %d", w.Code)
+	}
+	out := buf.String()
+	for _, want := range []string{"method=GET", "path=/ping", "status=201", "user_agent=skyflow-test", "latency_ms="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("access log missing %q: %s", want, out)
+		}
+	}
+}
