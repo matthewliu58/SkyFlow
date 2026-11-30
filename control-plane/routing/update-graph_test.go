@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"control-plane/storage"
+	"control-plane/util"
 )
 
 func testLogger() *slog.Logger {
@@ -69,11 +70,16 @@ func TestReverseEdgeUsesOtherNodeLoss(t *testing.T) {
 	if forward == nil || reverse == nil {
 		t.Fatal("inter-node edges missing")
 	}
-	if forward.Weight() <= 0 {
-		t.Fatalf("A->B weight = %v, want > 0 (loss 0.5)", forward.Weight())
+	// Compare against the same price the graph used: the price file may be
+	// unavailable in the test environment, so asserting an absolute weight
+	// of 0 would silently depend on the price lookup failing. Isolating the
+	// loss term keeps the regression check valid either way.
+	price, _ := util.GetBandwidthPrice("gcp", "EU", "EU", testLogger())
+	if want := PhysicalEdgeWeight(price, 0.5); forward.Weight() != want {
+		t.Fatalf("A->B weight = %v, want %v (loss 0.5)", forward.Weight(), want)
 	}
-	if reverse.Weight() != 0 {
-		t.Fatalf("B->A weight = %v, want 0 (no loss measured); forward leak?", reverse.Weight())
+	if want := PhysicalEdgeWeight(price, 0); reverse.Weight() != want {
+		t.Fatalf("B->A weight = %v, want %v (no loss measured); forward leak?", reverse.Weight(), want)
 	}
 }
 
