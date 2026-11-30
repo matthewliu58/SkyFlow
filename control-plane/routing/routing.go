@@ -93,7 +93,7 @@ func (g *GraphManager) Routing(endPoints EndPoints, pre string, logger *slog.Log
 	logger.Info("Shortest path found", slog.String("pre", pre),
 		slog.String("startContinent", endPoints.Source.Region),
 		slog.String("endContinent", serverFull),
-		slog.Any("path", bestPath), slog.Any("totalRisk", minCost))
+		slog.Any("path", bestPath), slog.Any("pathWeight", minCost))
 
 	var hops []string
 	hopMap := make(map[string]string)
@@ -113,7 +113,7 @@ func (g *GraphManager) Routing(endPoints EndPoints, pre string, logger *slog.Log
 
 	// Calculate rate
 	var paths []PathInfo
-	rate := ComputeAdmissionRate(Task{WeightU: 1, MinRate: 10, MaxRate: 20}, minCost, 1.0, 100, pre, g.logger)
+	rate := ComputeAdmissionRate(Task{WeightU: 1, MinRate: 10, MaxRate: 20}, minCost, 1.0, VR, pre, g.logger)
 	paths = append(paths, PathInfo{Hops: merged, Rate: int64(rate)})
 	rout := RoutingInfo{Routing: paths}
 

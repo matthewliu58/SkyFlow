@@ -8,8 +8,8 @@ import (
 
 // Regression: node congestion must be the connection-weighted StallRatio
 // ([0,1] backpressure fraction), NOT a byte quantity like process RSS.
-// Feeding bytes blinded EdgeRisk and the scaling FSM, which compare against
-// ratio thresholds.
+// Feeding bytes blinded the routing edge weights and the scaling FSM,
+// which consume these values as ratio signals.
 func TestAggregateReportsUsesStallRatio(t *testing.T) {
 	reports := []*model.VMReport{
 		{VMID: "a", Queue: model.QueueInfo{ActiveConnections: 3, StallRatio: 0.9}},

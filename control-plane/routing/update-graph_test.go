@@ -109,7 +109,7 @@ func TestConcurrentAddNodeAndDijkstra(t *testing.T) {
 
 func TestDijkstraPicksCheapestPath(t *testing.T) {
 	g := NewGraphManager(testLogger())
-	// Diamond: s->a->t costs 2, s->b->t costs 6 (weights scaled by alpha=1.2).
+	// Diamond: s->a->t costs 2, s->b->t costs 6 (raw DQC edge weights).
 	g.edges["s->a"] = &Edge{SourceIp: "s", DestinationIp: "a", EdgeWeight: 1}
 	g.edges["a->t"] = &Edge{SourceIp: "a", DestinationIp: "t", EdgeWeight: 1}
 	g.edges["s->b"] = &Edge{SourceIp: "s", DestinationIp: "b", EdgeWeight: 5}
@@ -125,11 +125,56 @@ func TestDijkstraPicksCheapestPath(t *testing.T) {
 			t.Fatalf("path = %v, want %v", path, want)
 		}
 	}
-	if math.Abs(cost-2.4) > 1e-9 {
-		t.Fatalf("cost = %v, want 2.4", cost)
+	if math.Abs(cost-2.0) > 1e-9 {
+		t.Fatalf("cost = %v, want 2.0", cost)
 	}
 
 	if p, c := g.Dijkstra("s", "missing"); p != nil || !math.IsInf(c, 1) {
 		t.Fatalf("unreachable: path = %v, cost = %v", p, c)
+	}
+}
+
+// Paper Sec. 4.2 (Eq. 4): virtual edges carry W = w^R·Q (p=0), physical
+// edges carry W = V^R·p + auxiliary loss term (Q≈0).
+func TestEdgeWeightsPaperModel(t *testing.T) {
+	if w := VirtualEdgeWeight(0.5); math.Abs(w-WR*0.5) > 1e-9 {
+		t.Fatalf("virtual weight = %v, want %v", w, WR*0.5)
+	}
+	if w := VirtualEdgeWeight(-1); w != 0 {
+		t.Fatalf("negative backlog weight = %v, want 0", w)
+	}
+	if w := PhysicalEdgeWeight(0.1, 0.2); math.Abs(w-(VR*0.1+WLossAux*0.2)) > 1e-9 {
+		t.Fatalf("physical weight = %v, want %v", w, VR*0.1+WLossAux*0.2)
+	}
+	if w := PhysicalEdgeWeight(0, 0); w != 0 {
+		t.Fatalf("free healthy link weight = %v, want 0", w)
+	}
+	// Loss is a ratio: clamp out-of-range measurements to [0,1].
+	if w := PhysicalEdgeWeight(0.1, 2); math.Abs(w-(VR*0.1+WLossAux)) > 1e-9 {
+		t.Fatalf("clamped loss weight = %v, want %v", w, VR*0.1+WLossAux)
+	}
+}
+
+// Paper Sec. 4.2: backlog on a node's virtual edge must be able to outweigh
+// a small price advantage and shift the shortest path to another relay.
+func TestCongestionShiftsPath(t *testing.T) {
+	g := NewGraphManager(testLogger())
+	// Two 2-hop paths; a is 4% cheaper than b.
+	g.edges["s->a"] = &Edge{SourceIp: "s", DestinationIp: "a", EdgeWeight: PhysicalEdgeWeight(0.01, 0)}
+	g.edges["a->t"] = &Edge{SourceIp: "a", DestinationIp: "t", EdgeWeight: PhysicalEdgeWeight(0.01, 0)}
+	g.edges["s->b"] = &Edge{SourceIp: "s", DestinationIp: "b", EdgeWeight: PhysicalEdgeWeight(0.0104, 0)}
+	g.edges["b->t"] = &Edge{SourceIp: "b", DestinationIp: "t", EdgeWeight: PhysicalEdgeWeight(0.0104, 0)}
+
+	path, _ := g.Dijkstra("s", "t")
+	if len(path) != 3 || path[1] != "a" {
+		t.Fatalf("path = %v, want the cheaper relay a", path)
+	}
+
+	// a's queue saturates (Q=1): its virtual edge weight dominates the
+	// price difference and traffic must reroute through b.
+	g.edges["a->t"].UpdateWeight(PhysicalEdgeWeight(0.01, 0) + VirtualEdgeWeight(1))
+	path, _ = g.Dijkstra("s", "t")
+	if len(path) != 3 || path[1] != "b" {
+		t.Fatalf("path = %v, want reroute through b under congestion", path)
 	}
 }

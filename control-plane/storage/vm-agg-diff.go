@@ -117,9 +117,9 @@ func CalcClusterWeightedAvg(fs *FileStorage, interval time.Duration,
 
 // aggregateReports computes node congestion and per-link averages from the
 // latest report of each VM. Node congestion uses the proxy StallRatio ([0,1],
-// blocked-write time / transfer time): EdgeRisk and the scaling FSM compare
-// these values against ratio thresholds, so the signal must be a true ratio,
-// not a byte quantity like process RSS.
+// blocked-write time / transfer time): the routing edge weights and the
+// scaling FSM consume these values as ratios, so the signal must be a true
+// ratio, not a byte quantity like process RSS.
 func aggregateReports(allReports []*model.VMReport) (NodeCongestionInfo, map[string]LinkCongestionInfo) {
 	// Temporary per-link accumulator
 	type linksCongestion struct {

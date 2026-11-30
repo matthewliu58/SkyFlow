@@ -5,7 +5,6 @@ import (
 	"control-plane/util"
 	"fmt"
 	"log/slog"
-	"math"
 	"sync"
 )
 
@@ -131,8 +130,7 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 	in := InNode(node.PublicIP)
 	out := OutNode(node.PublicIP)
 	newLine := in + "->" + out
-	r := EdgeRisk(node.NodeCongestion.AvgWeightedCache, 0, 0,
-		logPre+"-"+newLine, g.logger)
+	r := VirtualEdgeWeight(node.NodeCongestion.AvgWeightedCache)
 
 	oldLine, ok := g.edges[newLine]
 	if ok {
@@ -146,7 +144,6 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 			EdgeWeight:      r,
 		}
 	}
-	//g.logger.Info("EdgeRisk", slog.String("pre", logPre), in + "->" + out, r)
 
 	// Add edges from node to cloud storage servers
 	for _, v := range node.LinksCongestion {
@@ -155,7 +152,7 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 			pp, _ := util.GetBandwidthPrice(node.Provider, node.Continent, v.Target.Region, g.logger)
 			cloudFull := fmt.Sprintf("%s_%s_%s", v.Target.Provider, v.Target.Region, v.Target.ID)
 			newLine = out + "->" + cloudFull
-			r = EdgeRisk(0, pp, v.PacketLoss, logPre+"-"+newLine, g.logger)
+			r = PhysicalEdgeWeight(pp, v.PacketLoss)
 
 			oldLine, ok := g.edges[newLine]
 			if ok {
@@ -169,7 +166,6 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 					EdgeWeight:      r,
 				}
 			}
-			//g.logger.Info("EdgeRisk", slog.String("pre", logPre), out+"->"+cloudFull, r)
 		}
 	}
 
@@ -185,7 +181,7 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 		}
 		// New node out -> existing node in
 		newLine = out + "->" + InNode(id)
-		r = EdgeRisk(0, pp, ll, logPre+"-"+newLine, g.logger)
+		r = PhysicalEdgeWeight(pp, ll)
 
 		oldLine, ok := g.edges[newLine]
 		if ok {
@@ -199,7 +195,6 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 				EdgeWeight:      r,
 			}
 		}
-		//g.logger.Info("EdgeRisk", slog.String("pre", logPre), out+"->"+InNode(id), r)
 
 		pp_, _ := util.GetBandwidthPrice(other.Provider, other.Continent, node.Continent, g.logger)
 		// Reverse direction uses the OTHER node's measured loss toward us,
@@ -210,7 +205,7 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 		}
 		// Existing node out -> new node in
 		newLine = OutNode(id) + "->" + in
-		r = EdgeRisk(0, pp_, ll_, logPre+"-"+newLine, g.logger)
+		r = PhysicalEdgeWeight(pp_, ll_)
 
 		oldLine, ok = g.edges[newLine]
 		if ok {
@@ -224,7 +219,6 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 				EdgeWeight:      r,
 			}
 		}
-		//g.logger.Info("EdgeRisk", slog.String("pre", logPre), OutNode(id)+"->"+in, r)
 	}
 }
 
@@ -239,84 +233,30 @@ func (g *GraphManager) DumpGraph(logPre string) {
 	//}
 }
 
-// EdgeRisk computes the unified risk score for both virtual and physical edges.
-func EdgeRisk(cacheUtil, cost, lossRate float64, pre string, l *slog.Logger) float64 {
-
-	l.Info("EdgeRisk", slog.String("pre", pre), slog.Float64("cacheUtil", cacheUtil),
-		slog.Float64("cost", cost), slog.Float64("lossRate", lossRate))
-
-	const (
-		// -------- Cache Configuration --------
-		cacheThreshold = 0.6
-		cacheMax       = 1.0
-
-		// -------- Cost Configuration --------
-		costMax = 0.15
-
-		// -------- Loss Sensitivity Configuration --------
-		lossInflection = 0.05
-		lossSharpness  = 40.0
-
-		// -------- Core Weights --------
-		wCoreCache = 0.5
-		wCoreLoss  = 0.5
-
-		// -------- Cost Preferences --------
-		baseCostPref    = 0.4 // Base cost weight
-		maxCostPref     = 0.6 // Max cost weight when network is excellent
-		healthThreshold = 0.2 // coreRisk < 0.2 = network is very healthy
-	)
-
-	// Cache risk
-	var cacheRisk float64
-	if cacheUtil > cacheThreshold {
-		excess := cacheUtil - cacheThreshold
-		maxExcess := cacheMax - cacheThreshold
-		cacheRisk = math.Pow(excess/maxExcess, 1.5)
+// VirtualEdgeWeight is the DQC weight of a node's virtual (in->out) edge:
+// W_e = w^R_e · Q_e, with p_e = 0 (paper Sec. 4.2). Q_e is the reported
+// stall ratio in [0,1] standing in for the proxy's backlog queue.
+func VirtualEdgeWeight(q float64) float64 {
+	if q < 0 {
+		q = 0
 	}
+	return WR * q
+}
 
-	// Cost risk
-	var costRisk float64
-	if cost > 0 {
-		costRisk = cost / costMax
-		if costRisk > 1.0 {
-			costRisk = 1.0
-		}
+// PhysicalEdgeWeight is the DQC weight of a physical (inter-cloud) edge:
+// W_e = V^R · p_e + W_loss · loss, with Q_e ~= 0 (paper Sec. 4.2).
+// p_e is the egress bandwidth price ($/GB); loss is the measured packet-loss
+// ratio, an auxiliary avoidance signal kept outside the DPP dynamics
+// (paper Sec. 8.1.1).
+func PhysicalEdgeWeight(price, loss float64) float64 {
+	if price < 0 {
+		price = 0
 	}
-
-	// Loss risk
-	var lossRisk float64
-	if lossRate > 0 {
-		if lossRate >= 1.0 {
-			return 1.0
-		}
-		x := lossSharpness * (lossRate - lossInflection)
-		lossRisk = 1.0 / (1.0 + math.Exp(-x))
+	if loss < 0 {
+		loss = 0
 	}
-
-	// System risk (cache + loss, equal weights)
-	coreSurvival := (1 - wCoreCache*cacheRisk) * (1 - wCoreLoss*lossRisk)
-	coreRisk := 1 - coreSurvival
-
-	// Cost weight
-	var wCost float64
-	if coreRisk <= healthThreshold {
-		// Network is very healthy -> increase cost weight (up to maxCostPref)
-		health := 1 - (coreRisk / healthThreshold)
-		wCost = baseCostPref + (maxCostPref-baseCostPref)*health
-	} else {
-		// Network is average/poor -> use base weight, cost is not important
-		wCost = baseCostPref
+	if loss > 1 {
+		loss = 1
 	}
-
-	totalRisk := coreRisk + (1.0-coreRisk)*wCost*costRisk
-	if totalRisk > 1.0 {
-		totalRisk = 1.0
-	}
-
-	l.Info("EdgeRisk result", slog.String("pre", pre), slog.Float64("cacheRisk", cacheRisk),
-		slog.Float64("lossRisk", lossRisk), slog.Float64("coreRisk", coreRisk),
-		slog.Float64("wCost", wCost), slog.Float64("totalRisk", totalRisk))
-
-	return totalRisk
+	return VR*price + WLossAux*loss
 }

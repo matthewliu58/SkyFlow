@@ -38,12 +38,10 @@ func (pq *PriorityQueue) Pop() interface{} {
 	return item
 }
 
-// Dijkstra
+// Dijkstra finds the minimum-weight path over the split-node graph. Edge
+// weights already follow the DQC model W_e = w^R·Q_e + V^R·p_e, so no extra
+// scaling is applied here (a uniform factor would not change the path anyway).
 func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
-
-	const (
-		alpha = 1.2
-	)
 
 	edges := g.GetEdges()
 
@@ -106,7 +104,7 @@ func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
 		for _, e := range graph[currNode] {
 			nextNode := e.DestinationIp
 			// Calculate new path cost
-			newCost := currCost + e.Weight()*alpha
+			newCost := currCost + e.Weight()
 
 			// If new path is better, update distance and push to priority queue
 			if newCost < dist[nextNode] {
