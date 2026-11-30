@@ -2,6 +2,7 @@
 
 import io
 import socket
+import threading
 
 import pytest
 
@@ -21,14 +22,30 @@ def test_roundtrip_via_socket():
     try:
         meta = {"transfer_id": "t1", "key": "dir/obj.bin", "idx": 3, "num_chunks": 8}
         payload = bytes(range(256)) * 40
-        send_frame(a, OP_CHUNK, meta, payload)
-        op, got_meta, got_payload = recv_frame(b)
-        assert op == OP_CHUNK
-        assert got_meta == meta
-        assert got_payload == payload
-        send_frame(b, OP_ACK, {"status": "ok"})
-        op, ack, empty = recv_frame(a)
-        assert op == OP_ACK and ack["status"] == "ok" and empty == b""
+        received = {}
+
+        def reader():
+            received["frame"] = recv_frame(b)
+
+        # Read on a second thread: a socketpair buffer can be smaller than the
+        # frame (macOS defaults to 8 KiB), so a blocking sendall before recv
+        # would deadlock instead of exercising the round trip.
+        thread = threading.Thread(target=reader, daemon=True)
+        thread.start()
+        try:
+            send_frame(a, OP_CHUNK, meta, payload)
+            thread.join(timeout=10)
+            assert not thread.is_alive(), "recv never completed: frame deadlocked"
+            assert "frame" in received, "reader thread failed"
+            op, got_meta, got_payload = received["frame"]
+            assert op == OP_CHUNK
+            assert got_meta == meta
+            assert got_payload == payload
+            send_frame(b, OP_ACK, {"status": "ok"})
+            op, ack, empty = recv_frame(a)
+            assert op == OP_ACK and ack["status"] == "ok" and empty == b""
+        finally:
+            thread.join(timeout=1)
     finally:
         a.close()
         b.close()
