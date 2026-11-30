@@ -4,13 +4,12 @@ import (
 	"bytes"
 	"context"
 	"control-plane/pkg/api"
-	"control-plane/pkg/envoy-manager"
-	envoy "control-plane/pkg/envoy-manager"
+	envoy_manager "control-plane/pkg/envoy-manager"
 	"control-plane/routing"
 	"control-plane/scaling"
 	"control-plane/storage"
-	"control-plane/sync/etcd-client"
-	"control-plane/sync/etcd-server"
+	etcd_client "control-plane/sync/etcd-client"
+	etcd_server "control-plane/sync/etcd-server"
 	"control-plane/util"
 	"encoding/json"
 	"log/slog"
@@ -230,7 +229,7 @@ func main() {
 	defer cli.Close()
 
 	// 1. Get all node probe tasks for cloud storage servers
-	api.CloudStorageMap, err = api.LoadCloudStorageTargetsFromExeDir()
+	api.CloudStorageMap, err = api.LoadCloudStorageTargets()
 	if err != nil {
 		logger.Error("Failed to load cloud storage targets", slog.String("pre", logPre),
 			slog.Any("err", err.Error()))
@@ -286,7 +285,7 @@ func main() {
 	// 1. Fixed config file path
 	configPath := uu.EnvoyConfig
 	// 2. Create Envoy operator (fixed management address + config path)
-	operator := envoy.NewEnvoyOperator("http://127.0.0.1:9901", configPath)
+	operator := envoy_manager.NewEnvoyOperator("http://127.0.0.1:9901", configPath)
 	// Initialize global config (management port 9901)
 	_ = operator.InitEnvoyGlobalConfig(uu, 9901, logPre, logger)
 	err = operator.StartFirstEnvoy(logPre, logger, logger1)

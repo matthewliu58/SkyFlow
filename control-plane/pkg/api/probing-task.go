@@ -40,26 +40,32 @@ type CloudStorageTarget struct {
 	ID       string `json:"id"`
 }
 
-func LoadCloudStorageTargetsFromExeDir() (map[string]CloudStorageTarget, error) {
-	// 1. Get executable file path
+// LoadCloudStorageTargets reads probe-targets.json from the executable's
+// directory, falling back to the working directory. The fallback matters for
+// `go run`, where the binary lives in a temporary build dir without the file.
+func LoadCloudStorageTargets() (map[string]CloudStorageTarget, error) {
 	exePath, err := os.Executable()
 	if err != nil {
 		return nil, fmt.Errorf("get executable path failed: %w", err)
 	}
 
-	// 2. Resolve the directory containing the executable
-	exeDir := filepath.Dir(exePath)
-
-	// 3. Build the full path of the config file
-	targetFile := filepath.Join(exeDir, probeTargets)
-
-	// 4. Read the file
-	data, err := os.ReadFile(targetFile)
-	if err != nil {
-		return nil, fmt.Errorf("read cloud storage targets file failed (%s): %w", targetFile, err)
+	candidates := []string{filepath.Join(filepath.Dir(exePath), probeTargets)}
+	if cwd, err := os.Getwd(); err == nil {
+		candidates = append(candidates, filepath.Join(cwd, probeTargets))
 	}
 
-	// 5. Deserialize JSON
+	var data []byte
+	var readErr error
+	for _, path := range candidates {
+		data, readErr = os.ReadFile(path)
+		if readErr == nil {
+			break
+		}
+	}
+	if readErr != nil {
+		return nil, fmt.Errorf("read cloud storage targets file failed (tried %v): %w", candidates, readErr)
+	}
+
 	var targets []CloudStorageTarget
 	if err := json.Unmarshal(data, &targets); err != nil {
 		return nil, fmt.Errorf("unmarshal cloud storage targets failed: %w", err)

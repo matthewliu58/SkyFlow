@@ -5,11 +5,18 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 )
 
 const (
 	ProbingTaskURL = "/api/v1/probe/tasks"
+	// taskFetchTimeout bounds the task fetch: the probing loop is a single
+	// goroutine, so a hung controller must not stall it forever.
+	taskFetchTimeout = 5 * time.Second
 )
+
+// taskClient is a package var so tests can shorten the timeout.
+var taskClient = &http.Client{Timeout: taskFetchTimeout}
 
 type ProbeTask struct {
 	TargetType string `json:"TargetType"`
@@ -24,8 +31,8 @@ func GetProbeTasks(pre, controlHost string) ([]ProbeTask, error) {
 
 	url := controlHost + ProbingTaskURL
 
-	// 1. Send HTTP GET request
-	resp, err := http.Get(url)
+	// 1. Send HTTP GET request (bounded by taskFetchTimeout)
+	resp, err := taskClient.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("request failed: %w", err)
 	}
