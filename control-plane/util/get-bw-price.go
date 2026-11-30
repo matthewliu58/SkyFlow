@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Global model variable
@@ -53,6 +54,27 @@ func LoadBandwidthCost(logger *slog.Logger) error {
 	return nil
 }
 
+// continentCanonical maps any case variant of a continent name to the
+// PascalCase form used as JSON keys. Runtime inputs are inconsistent: config
+// uses "northAmerica", probe targets use "asia"; exact-match lookups used to
+// miss every GCP key and silently fall back to the Any->Any price.
+var continentCanonical = map[string]string{
+	"northamerica": "NorthAmerica",
+	"europe":       "Europe",
+	"asia":         "Asia",
+	"oceania":      "Oceania",
+	"southamerica": "SouthAmerica",
+	"africa":       "Africa",
+	"middleeast":   "MiddleEast",
+}
+
+func normalizeContinent(c string) string {
+	if v, ok := continentCanonical[strings.ToLower(c)]; ok {
+		return v
+	}
+	return c
+}
+
 // GetBandwidthPrice uses global bandwidthModel and logs
 func GetBandwidthPrice(provider, srcContinent, dstContinent string, logger *slog.Logger) (float64, error) {
 	if bandwidthModel == nil {
@@ -62,12 +84,16 @@ func GetBandwidthPrice(provider, srcContinent, dstContinent string, logger *slog
 		}
 	}
 
+	srcContinent = normalizeContinent(srcContinent)
+	dstContinent = normalizeContinent(dstContinent)
+
 	if providerMap, ok := bandwidthModel.Providers[provider]; ok {
 		var price float64
 		var found bool
 
 		switch provider {
 		case "gcp":
+			// Destination-sensitive matrix: exact pair, then Any->dst, then Any->Any.
 			key := fmt.Sprintf("%s->%s", srcContinent, dstContinent)
 			price, found = providerMap[key]
 			if !found {
@@ -77,15 +103,8 @@ func GetBandwidthPrice(provider, srcContinent, dstContinent string, logger *slog
 					price, found = providerMap["Any->Any"]
 				}
 			}
-		case "aws", "digitalocean":
-			price, found = providerMap["Any->Any"]
-		case "azure":
-			if srcContinent == dstContinent {
-				price, found = providerMap["SameContinent"]
-			} else {
-				price, found = providerMap["DifferentContinent"]
-			}
-		case "vultr":
+		case "aws", "azure", "vultr", "digitalocean":
+			// Source-based egress pricing: src->Any, then Any->Any.
 			key := fmt.Sprintf("%s->Any", srcContinent)
 			price, found = providerMap[key]
 			if !found {

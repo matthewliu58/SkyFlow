@@ -24,7 +24,7 @@ scaling:
 
 node:
   provider: "vultr"        # gcp | aws | azure | vultr | digitalocean | onprem
-  continent: "northAmerica"      # ONLY field used for bandwidth / cost query
+  continent: "NorthAmerica"      # ONLY field used for bandwidth / cost query
   country: "us"          # Optional, for logging/interpretability/future extension
   city: "chicago"          # Optional, for logging/interpretability/future extension
   ip:

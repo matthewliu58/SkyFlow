@@ -1,36 +1,77 @@
 {
   "unit": "USD_per_GB",
   "dimension": "continent_to_continent",
+  "note": "Approximate public internet egress rates (first 1 TB/month tier). Continent keys are PascalCase; lookups are case-insensitive, so config values like \"northAmerica\" or \"asia\" also match.",
 
   "continents": [
-    "northAmerica",
-    "europe",
-    "asia",
-    "oceania",
-    "southAmerica",
-    "africa",
-    "middleEast"
+    "NorthAmerica",
+    "Europe",
+    "Asia",
+    "Oceania",
+    "SouthAmerica",
+    "Africa",
+    "MiddleEast"
   ],
 
   "providers": {
     "gcp": {
       "NorthAmerica->NorthAmerica": 0.02,
-      "Europe->Europe": 0.02,
-      "Asia->Asia": 0.08,
-
       "NorthAmerica->Europe": 0.05,
-      "Europe->NorthAmerica": 0.05,
-
       "NorthAmerica->Asia": 0.08,
-      "Asia->NorthAmerica": 0.08,
-
-      "Europe->Asia": 0.08,
-      "Asia->Europe": 0.08,
-
       "NorthAmerica->Oceania": 0.10,
-      "Europe->Oceania": 0.10,
-      "Asia->Oceania": 0.10,
+      "NorthAmerica->SouthAmerica": 0.14,
+      "NorthAmerica->Africa": 0.11,
+      "NorthAmerica->MiddleEast": 0.11,
 
+      "Europe->NorthAmerica": 0.05,
+      "Europe->Europe": 0.02,
+      "Europe->Asia": 0.08,
+      "Europe->Oceania": 0.10,
+      "Europe->SouthAmerica": 0.14,
+      "Europe->Africa": 0.11,
+      "Europe->MiddleEast": 0.11,
+
+      "Asia->NorthAmerica": 0.08,
+      "Asia->Europe": 0.08,
+      "Asia->Asia": 0.08,
+      "Asia->Oceania": 0.10,
+      "Asia->SouthAmerica": 0.14,
+      "Asia->Africa": 0.11,
+      "Asia->MiddleEast": 0.11,
+
+      "Oceania->NorthAmerica": 0.10,
+      "Oceania->Europe": 0.10,
+      "Oceania->Asia": 0.10,
+      "Oceania->Oceania": 0.10,
+      "Oceania->SouthAmerica": 0.14,
+      "Oceania->Africa": 0.11,
+      "Oceania->MiddleEast": 0.11,
+
+      "SouthAmerica->NorthAmerica": 0.14,
+      "SouthAmerica->Europe": 0.14,
+      "SouthAmerica->Asia": 0.14,
+      "SouthAmerica->Oceania": 0.14,
+      "SouthAmerica->SouthAmerica": 0.14,
+      "SouthAmerica->Africa": 0.14,
+      "SouthAmerica->MiddleEast": 0.14,
+
+      "Africa->NorthAmerica": 0.11,
+      "Africa->Europe": 0.11,
+      "Africa->Asia": 0.11,
+      "Africa->Oceania": 0.11,
+      "Africa->SouthAmerica": 0.14,
+      "Africa->Africa": 0.11,
+      "Africa->MiddleEast": 0.11,
+
+      "MiddleEast->NorthAmerica": 0.11,
+      "MiddleEast->Europe": 0.11,
+      "MiddleEast->Asia": 0.11,
+      "MiddleEast->Oceania": 0.11,
+      "MiddleEast->SouthAmerica": 0.14,
+      "MiddleEast->Africa": 0.11,
+      "MiddleEast->MiddleEast": 0.11,
+
+      "Any->Oceania": 0.10,
       "Any->SouthAmerica": 0.14,
       "Any->Africa": 0.11,
       "Any->MiddleEast": 0.11,
@@ -43,12 +84,17 @@
       "Europe->Any": 0.09,
       "Asia->Any": 0.12,
       "Oceania->Any": 0.12,
-      "Any->Any": 0.15
+      "SouthAmerica->Any": 0.14,
+      "Any->Any": 0.09
     },
 
     "azure": {
-      "SameContinent": 0.02,
-      "DifferentContinent": 0.08
+      "NorthAmerica->Any": 0.087,
+      "Europe->Any": 0.087,
+      "Asia->Any": 0.12,
+      "Oceania->Any": 0.12,
+      "SouthAmerica->Any": 0.14,
+      "Any->Any": 0.087
     },
 
     "vultr": {
