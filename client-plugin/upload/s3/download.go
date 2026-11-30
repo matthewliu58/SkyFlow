@@ -257,7 +257,7 @@ func (w *s3ReaderWrapper) Close() error {
 	}
 	// S3 client doesn't need manual close (SDK manages automatically)
 	if len(errStr) > 0 {
-		return fmt.Errorf(strings.Join(errStr, "; "))
+		return fmt.Errorf("%s", strings.Join(errStr, "; "))
 	}
 	return nil
 }

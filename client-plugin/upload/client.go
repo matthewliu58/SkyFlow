@@ -30,23 +30,25 @@ func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 		return err
 	}
 
-	// Initial state: mark as transferring (Acked=1)
+	// Initial state: mark as transferring (guarded by SafeMap lock)
 	startTime := time.Now()
-	chunk.LastSend = startTime
-	chunk.Acked = int(ChunkStatusTransferring) // 1=transferring
-	task.Chunks.Set(task.Index, chunk)
+	withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+		c.LastSend = startTime
+		c.Acked = int(ChunkStatusTransferring)
+	})
 	logger.Info("set chunk initial state", slog.String("pre", pre),
-		slog.String("index", task.Index), slog.Int("acked", 1))
+		slog.String("index", task.Index), slog.Int("acked", int(ChunkStatusTransferring)))
 
 	// Define defer function: set Acked to failure on error (fallback)
 	var finalErr error
 	defer func() {
 		if finalErr != nil {
 			// On error: update status to failed
-			chunk.LastSend = startTime
-			chunk.Acked = int(ChunkStatusTransferFailed)
-			task.Chunks.Set(task.Index, chunk)
-			logger.Error("chunk transfer failed, set acked=0", slog.String("pre", pre),
+			withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+				c.LastSend = startTime
+				c.Acked = int(ChunkStatusTransferFailed)
+			})
+			logger.Error("chunk transfer failed, marked as failed", slog.String("pre", pre),
 				slog.String("index", task.Index), slog.Any("err", finalErr))
 		}
 	}()
@@ -114,10 +116,11 @@ func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	default:
 	}
 
-	chunk.LastSend = startTime
-	chunk.Acked = int(ChunkStatusCompleted)
-	task.Chunks.Set(task.Index, chunk)
-	logger.Info("chunk transfer success, set acked=2", slog.String("pre", pre),
+	withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+		c.LastSend = startTime
+		c.Acked = int(ChunkStatusCompleted)
+	})
+	logger.Info("chunk transfer success, marked as completed", slog.String("pre", pre),
 		slog.String("index", task.Index))
 
 	logger.Info("UploadDirectImp success", slog.String("pre", pre), slog.String("index", task.Index))

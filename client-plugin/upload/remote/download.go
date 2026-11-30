@@ -287,7 +287,7 @@ func (w *sshReaderWrapper) Close() error {
 		slog.String("ddCommand", w.ddCmd))
 
 	if len(errStr) > 0 {
-		return fmt.Errorf(strings.Join(errStr, "; "))
+		return fmt.Errorf("%s", strings.Join(errStr, "; "))
 	}
 	return nil
 }

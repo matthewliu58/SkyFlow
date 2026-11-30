@@ -84,6 +84,17 @@ type WorkerPool struct {
 
 // -------------------------- 6. Core functions --------------------------
 
+// withChunk runs fn on the chunk under the SafeMap write lock, so mutable
+// status fields (Acked/LastSend) are never accessed concurrently without sync.
+func withChunk(chunks *util.SafeMap, index string, fn func(*split.ChunkState)) {
+	_ = chunks.Update(index, func(v interface{}) error {
+		if c, ok := v.(*split.ChunkState); ok {
+			fn(c)
+		}
+		return nil
+	})
+}
+
 // StartChunkTimeoutChecker preserves pre parameter, uses context propagation, adds global timeout control
 // New parameter:
 //
@@ -167,28 +178,29 @@ func CollectExpiredChunks(
 
 	logger.Info("CollectExpiredChunks", slog.String("pre", pre),
 		slog.Any("now", now), slog.Any("expire", expire))
-	chunks := s.GetAll()
 
-	for _, v := range chunks {
-		v_, ok := v.(*split.ChunkState)
-		if !ok {
+	for key := range s.GetAll() {
+		var c *split.ChunkState
+		var status ChunkStatus
+		var lastSend time.Time
+		withChunk(s, key, func(cs *split.ChunkState) {
+			c, status, lastSend = cs, ChunkStatus(cs.Acked), cs.LastSend
+		})
+		if c == nil {
 			continue
 		}
-
-		// Core refactor: use enum instead of raw Acked numeric check
-		status := ChunkStatus(v_.Acked)
 
 		// Cannot resubmit before initial transmission completes
 		if status == ChunkStatusInit {
 			logger.Warn("Resubmit rejected, initial transmission is still in progress",
-				slog.String("pre", pre), slog.String("index", v_.Index))
+				slog.String("pre", pre), slog.String("index", c.Index))
 			return expired, false, true
 		}
 
 		if status == ChunkStatusTransferring || status == ChunkStatusTransferFailed {
 			finished = false // If any is not acked, it's not finished
-			if !v_.LastSend.IsZero() && now.Sub(v_.LastSend) > expire {
-				expired[v_.Index] = v_
+			if !lastSend.IsZero() && now.Sub(lastSend) > expire {
+				expired[c.Index] = c
 			}
 		}
 	}
@@ -306,23 +318,23 @@ func ChunkEventLoop(ctx context.Context, fo base.FileOperateInterfaces, upload b
 					slog.String("fileName", upload.File.NewFileName), slog.Time("time", time.Now()))
 
 				var parts []string
-				chunks_ := chunks.GetAll()
-				for _, v := range chunks_ {
-					v_, ok := v.(*split.ChunkState)
-					if !ok {
-						continue
-					}
+				for key := range chunks.GetAll() {
+					var status ChunkStatus
+					var objectName, index string
+					withChunk(chunks, key, func(c *split.ChunkState) {
+						status, objectName, index = ChunkStatus(c.Acked), c.ObjectName, c.Index
+					})
 
 					// Use enum to check status
-					if ChunkStatus(v_.Acked) != ChunkStatusCompleted {
+					if status != ChunkStatusCompleted {
 						logger.Error("upload failed", slog.String("pre", pre),
-							slog.String("fileName", upload.File.NewFileName), "index", v_.Index)
-						done <- fmt.Errorf("chunk %s of %s not completed", v_.Index, upload.File.NewFileName)
+							slog.String("fileName", upload.File.NewFileName), "index", index)
+						done <- fmt.Errorf("chunk %s of %s not completed", index, upload.File.NewFileName)
 						return
 					}
 					logger.Info("upload success", slog.String("pre", pre), slog.String("fileName",
-						upload.File.NewFileName), "index", v_.Index, "ObjectName", v_.ObjectName)
-					parts = append(parts, v_.ObjectName)
+						upload.File.NewFileName), "index", index, "ObjectName", objectName)
+					parts = append(parts, objectName)
 				}
 
 				parts = util.SortPartStrings(parts)
@@ -380,7 +392,7 @@ func StartChunkSubmitLoop(
 	logger.Info("StartChunkSubmitLoop", slog.String("pre", pre), "fileName", uploadInfo.File.NewFileName)
 	chunks_ := chunks.GetAll()
 
-	for _, v := range chunks_ {
+	for key := range chunks_ {
 		// Check context cancellation on each loop iteration, avoid invalid submissions
 		select {
 		case <-ctx.Done():
@@ -390,15 +402,15 @@ func StartChunkSubmitLoop(
 			time.Sleep(ChunkSubmitDelay)
 		}
 
-		v_, ok := v.(*split.ChunkState)
-		if !ok {
-			continue
-		}
+		var status ChunkStatus
+		var index, objectName string
+		withChunk(chunks, key, func(c *split.ChunkState) {
+			status, index, objectName = ChunkStatus(c.Acked), c.Index, c.ObjectName
+		})
 
 		// Use enum to check status
-		status := ChunkStatus(v_.Acked)
 		if resubmit {
-			if _, ok := resubmitIndexes[v_.Index]; !ok || status == ChunkStatusCompleted {
+			if _, ok := resubmitIndexes[index]; !ok || status == ChunkStatusCompleted {
 				continue
 			}
 		} else {
@@ -409,9 +421,9 @@ func StartChunkSubmitLoop(
 
 		task := ChunkTask{
 			Ctx:        ctx,
-			Index:      v_.Index,
+			Index:      index,
 			Chunks:     chunks,
-			ObjectName: v_.ObjectName,
+			ObjectName: objectName,
 			Upload:     uploadInfo,
 			Pre:        pre, // Assign pre field
 		}
@@ -420,7 +432,7 @@ func StartChunkSubmitLoop(
 		// forever, and the timeout checker never emits events while any chunk is Init,
 		// stalling the whole upload until the global timeout.
 		for !workerPool.Submit(task) {
-			logger.Warn("workerPool full, retry submit", slog.String("pre", pre), "index", v_.Index)
+			logger.Warn("workerPool full, retry submit", slog.String("pre", pre), "index", index)
 			select {
 			case <-ctx.Done():
 				logger.Info("StartChunkSubmitLoop exit: context canceled", slog.String("pre", pre))

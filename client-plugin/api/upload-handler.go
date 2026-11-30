@@ -8,12 +8,13 @@ import (
 	"client-plugin/util"
 	"encoding/json"
 	"fmt"
-	"github.com/gin-gonic/gin"
 	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 const (
@@ -51,7 +52,7 @@ func ParseHeadersAndBuildUploadInfo(c *gin.Context, pre string,
 		errMsg := fmt.Sprintf("Failed to parse request body: %v", err)
 		logger.Error(errMsg, slog.String("pre", pre))
 		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
-		return base.UploadStruct{}, 0, fmt.Errorf(errMsg)
+		return base.UploadStruct{}, 0, fmt.Errorf("%s", errMsg)
 	}
 
 	if req.Source.Type == util.LocalDisk {

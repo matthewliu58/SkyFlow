@@ -27,20 +27,22 @@ func RedirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	chunk, _ := chunkVal.(*split.ChunkState)
 
 	startTime := time.Now()
-	chunk.LastSend = startTime
-	chunk.Acked = int(ChunkStatusTransferring) // 1=transferring
-	task.Chunks.Set(task.Index, chunk)
+	withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+		c.LastSend = startTime
+		c.Acked = int(ChunkStatusTransferring)
+	})
 	logger.Info("set chunk initial state", slog.String("pre", pre), slog.String("index", task.Index),
-		slog.Int("acked", 1))
+		slog.Int("acked", int(ChunkStatusTransferring)))
 
 	// Define defer function: set Acked to failure on error (fallback)
 	var finalErr error
 	defer func() {
 		if finalErr != nil {
-			chunk.LastSend = startTime
-			chunk.Acked = int(ChunkStatusTransferFailed)
-			task.Chunks.Set(task.Index, chunk)
-			logger.Error("chunk transfer failed, set acked=0", slog.String("pre", pre),
+			withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+				c.LastSend = startTime
+				c.Acked = int(ChunkStatusTransferFailed)
+			})
+			logger.Error("chunk transfer failed, marked as failed", slog.String("pre", pre),
 				slog.String("index", task.Index), slog.Any("err", finalErr))
 		}
 	}()
@@ -62,7 +64,8 @@ func RedirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	length := chunk.Size
 	reader, err := GetTransferReader(ctx, fo, upload, start, length, task.ObjectName, inMemory, pre, logger)
 	if err != nil {
-		return err
+		finalErr = err
+		return finalErr
 	}
 	defer func() {
 		if reader != nil {
@@ -90,7 +93,8 @@ func RedirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	if err != nil {
 		logger.Error("UploadFile failed, _Time", slog.String("pre", pre),
 			slog.String("objectName", task.ObjectName), slog.Any("err", err))
-		return err
+		finalErr = err
+		return finalErr
 	}
 	logger.Info("UploadFile success, _Time", slog.String("pre", pre), slog.String("objectName", task.ObjectName))
 
@@ -104,9 +108,10 @@ func RedirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	default:
 	}
 
-	chunk.LastSend = startTime
-	chunk.Acked = int(ChunkStatusCompleted)
-	task.Chunks.Set(task.Index, chunk)
+	withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+		c.LastSend = startTime
+		c.Acked = int(ChunkStatusCompleted)
+	})
 	logger.Info("Chunk transfer success", slog.String("pre", pre), slog.String("index", task.Index))
 	logger.Info("UploadRedirectImp success", slog.String("pre", pre), slog.String("index", task.Index))
 	return nil

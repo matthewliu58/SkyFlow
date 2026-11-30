@@ -192,7 +192,7 @@ func (w *gcsReaderWrapper) Close() error {
 		errStr = append(errStr, fmt.Sprintf("client close failed: %v", err))
 	}
 	if len(errStr) > 0 {
-		return fmt.Errorf(strings.Join(errStr, "; "))
+		return fmt.Errorf("%s", strings.Join(errStr, "; "))
 	}
 	return nil
 }

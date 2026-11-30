@@ -118,7 +118,7 @@ func ParseHeadersAndBuildUploadInfo_(c *gin.Context, pre string, logger *slog.Lo
 		errMsg := fmt.Sprintf("Failed to parse request body: %v", err)
 		logger.Error(errMsg, slog.String("pre", pre))
 		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
-		return LargeFile{}, fmt.Errorf(errMsg)
+		return LargeFile{}, fmt.Errorf("%s", errMsg)
 	}
 
 	logger.Info("ParseHeadersAndBuildUploadInfo_", slog.String("pre", pre), slog.Any("req", req))
