@@ -1,6 +1,7 @@
-package s3_client
+package s3client
 
 import (
+	"client-plugin/ratelimit"
 	"context"
 	"fmt"
 	"io"
@@ -32,7 +33,7 @@ type Upload struct {
 func NewUpload(
 	localBaseDir, bucketName, region, accessKey, secretKey, endpoint string,
 	usePathStyle bool,
-	pre string, // Log prefix (same as GCP)
+	logPrefix string, // Log prefix (same as GCP)
 	logger *slog.Logger, // Logger instance
 ) *Upload {
 	u := &Upload{
@@ -45,7 +46,7 @@ func NewUpload(
 		usePathStyle: usePathStyle,
 	}
 	// Same logging logic as GCP
-	logger.Info("NewUpload", slog.String("pre", pre), slog.Any("Upload", *u))
+	logger.Info("NewUpload", slog.String("pre", logPrefix), slog.Any("Upload", *u))
 	return u
 }
 
@@ -57,28 +58,28 @@ func (u *Upload) UploadFile(
 	rateLimiter *rate.Limiter, // Compatible with GCP parameter (enable if rate limiting needed)
 	reader io.ReadCloser,
 	inMemory bool, // true=memory mode, false=disk mode
-	pre string, // Log prefix (key tracing field)
+	logPrefix string, // Log prefix (key tracing field)
 	logger *slog.Logger,
 ) error {
 
-	logger.Info("UploadToS3byClient", slog.String("pre", pre))
+	logger.Info("UploadToS3byClient", slog.String("pre", logPrefix))
 
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled before start: %w", ctx.Err())
-		logger.Error("UploadToS3byClient canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("UploadToS3byClient canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	default:
 	}
 
 	if inMemory {
 		logger.Info("Uploading data to S3 (in-memory mode, no local file)",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("bucketName", u.bucketName),
 			slog.String("objectName", objectName))
 	} else {
 		logger.Info("Uploading file to S3 (disk mode)",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("LocalBaseDir", u.localBaseDir),
 			slog.String("bucketName", u.bucketName),
 			slog.String("objectName", objectName))
@@ -87,7 +88,7 @@ func (u *Upload) UploadFile(
 	s3Client, err := u.initS3Client(ctx)
 	if err != nil {
 		logger.Error("Failed to create S3 client",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.Any("err", err))
 		return fmt.Errorf("failed to create S3 client: %w", err)
 	}
@@ -99,17 +100,12 @@ func (u *Upload) UploadFile(
 	if inMemory {
 		if reader == nil {
 			err := fmt.Errorf("in-memory mode requires non-nil dataReader")
-			logger.Error("In-memory mode invalid", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("In-memory mode invalid", slog.String("pre", logPrefix), slog.Any("err", err))
 			return err
 		}
 		defer reader.Close() // Close input Reader in memory mode
 
-		// Optional: enable rate limiting (to keep consistent with GCP)
-		if rateLimiter != nil {
-			//uploadBody = NewRateLimitedReader(ctx, reader, rateLimiter)
-		} else {
-			uploadBody = reader
-		}
+		uploadBody = wrapUploadBody(ctx, reader, rateLimiter)
 
 		// inMemory=false → local file upload
 	} else {
@@ -118,7 +114,7 @@ func (u *Upload) UploadFile(
 		f, err := os.Open(localFilePath)
 		if err != nil {
 			logger.Error("Failed to open local file",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("localFilePath", localFilePath),
 				slog.Any("err", err))
 			return fmt.Errorf("failed to open local file: %w", err)
@@ -126,12 +122,7 @@ func (u *Upload) UploadFile(
 		//localFile = f
 		defer f.Close() // Ensure local file is closed
 
-		// Optional: enable rate limiting
-		if rateLimiter != nil {
-			//uploadBody = NewRateLimitedReader(ctx, f, rateLimiter)
-		} else {
-			uploadBody = f
-		}
+		uploadBody = wrapUploadBody(ctx, f, rateLimiter)
 	}
 
 	// Build S3 upload request
@@ -148,7 +139,7 @@ func (u *Upload) UploadFile(
 	_, err = s3Client.PutObject(ctx, putInput)
 	if err != nil {
 		logger.Error("Failed to upload to S3 bucket",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("bucketName", u.bucketName),
 			slog.String("objectName", objectName),
 			slog.Any("err", err))
@@ -157,18 +148,28 @@ func (u *Upload) UploadFile(
 
 	if inMemory {
 		logger.Info("In-memory upload success",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("bucketName", u.bucketName),
 			slog.String("objectName", objectName))
 	} else {
 		logger.Info("Local file upload success",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("localFilePath", filepath.Join(u.localBaseDir, objectName)),
 			slog.String("bucketName", u.bucketName),
 			slog.String("objectName", objectName))
 	}
 
 	return nil
+}
+
+// wrapUploadBody applies rate limiting when a limiter is provided.
+// It must never return nil for a non-nil source, otherwise PutObject
+// silently uploads an empty object.
+func wrapUploadBody(ctx context.Context, r io.Reader, rateLimiter *rate.Limiter) io.Reader {
+	if rateLimiter != nil {
+		return ratelimit.NewRateLimitedReader(ctx, r, rateLimiter)
+	}
+	return r
 }
 
 // initS3Client initializes S3 client (with timeout config)

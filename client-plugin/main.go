@@ -75,17 +75,17 @@ func main() {
 	logger := slog.New(&SourceHandler{handler: baseHandler})
 	slog.SetDefault(logger)
 
-	pre := util.GenerateRandomLetters(5)
-	logger.Info("skyflow client", slog.String("pre", pre))
+	logPrefix := util.GenerateRandomLetters(5)
+	logger.Info("skyflow client", slog.String("pre", logPrefix))
 
 	//config
-	config.Config_, err = config.ReadYamlConfig(logger)
+	config.Current, err = config.ReadYamlConfig(logger)
 	if err != nil {
-		logger.Error("read config error", slog.String("pre", pre), slog.Any("error", err))
+		logger.Error("read config error", slog.String("pre", logPrefix), slog.Any("error", err))
 		return
 	}
-	api.LocalBaseDir = config.Config_.LocalBaseDir
-	logger.Info("config data", slog.String("pre", pre), slog.Any("data", config.Config_))
+	api.LocalBaseDir = config.Current.LocalBaseDir
+	logger.Info("config data", slog.String("pre", logPrefix), slog.Any("data", config.Current))
 
 	//gin
 	router := gin.New()
@@ -99,9 +99,9 @@ func main() {
 	router.POST("/api/v1/chunk/merge", api.ChunkMergeHandler(logger))
 
 	port := "8080"
-	logger.Info("gin run success", slog.String("pre", pre), slog.String("port", port))
+	logger.Info("gin run success", slog.String("pre", logPrefix), slog.String("port", port))
 	if err = router.Run(":" + port); err != nil {
-		logger.Error("gin run failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("gin run failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return
 	}
 }

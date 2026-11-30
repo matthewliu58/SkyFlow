@@ -76,9 +76,9 @@ func assertReceived(t *testing.T, recvDir, name string, want []byte) {
 	}
 }
 
-// TestUploadFuncDirectE2E: local disk -> remote-disk receiver via the direct
+// TestRunChunkedUploadDirectE2E: local disk -> remote-disk receiver via the direct
 // (multipart) path, single chunk, merge renames the part to the final file.
-func TestUploadFuncDirectE2E(t *testing.T) {
+func TestRunChunkedUploadDirectE2E(t *testing.T) {
 	logger := testLogger()
 	srv, recvDir := newReceiver(t)
 	srcDir := t.TempDir()
@@ -87,22 +87,22 @@ func TestUploadFuncDirectE2E(t *testing.T) {
 	us := base.UploadStruct{
 		File:   base.File{FileName: "src.bin", NewFileName: "dst.bin"},
 		Proxy:  base.Proxy{LocalDir: srcDir},
-		Source: base.End{Type: util.LocalDisk},
-		Dest: base.End{Type: util.RemoteDisk, Interface: base.Chunk{
+		Source: base.StorageEndpoint{Type: util.LocalDisk},
+		Dest: base.StorageEndpoint{Type: util.RemoteDisk, Params: base.Chunk{
 			Upload: srv.URL + "/api/v1/chunk/upload",
 			Merge:  srv.URL + "/api/v1/chunk/merge",
 		}},
 	}
 
-	if err := upload.UploadFunc(true, 0, us, upload.DirectImp, upload.RoutingInfo{}, false, "e2e", logger); err != nil {
+	if err := upload.RunChunkedUpload(true, 0, us, upload.DirectUpload, upload.RoutingInfo{}, false, "e2e", logger); err != nil {
 		t.Fatalf("direct upload failed: %v", err)
 	}
 	assertReceived(t, recvDir, "dst.bin", want)
 }
 
-// TestUploadFuncRedirectE2E: 65MB file -> 2 chunks (64MB + 1MB) uploaded via
+// TestRunChunkedUploadRedirectE2E: 65MB file -> 2 chunks (64MB + 1MB) uploaded via
 // the redirect path (raw body + hops host rewrite), then merged in order.
-func TestUploadFuncRedirectE2E(t *testing.T) {
+func TestRunChunkedUploadRedirectE2E(t *testing.T) {
 	logger := testLogger()
 	srv, recvDir := newReceiver(t)
 	srcDir := t.TempDir()
@@ -112,40 +112,40 @@ func TestUploadFuncRedirectE2E(t *testing.T) {
 	us := base.UploadStruct{
 		File:   base.File{FileName: "big.bin", NewFileName: "big-dst.bin"},
 		Proxy:  base.Proxy{LocalDir: srcDir},
-		Source: base.End{Type: util.LocalDisk},
-		Dest: base.End{Type: util.RemoteDisk, Interface: base.Chunk{
+		Source: base.StorageEndpoint{Type: util.LocalDisk},
+		Dest: base.StorageEndpoint{Type: util.RemoteDisk, Params: base.Chunk{
 			Upload: "http://placeholder/raw/upload", // host replaced by first hop
 			Merge:  srv.URL + "/api/v1/chunk/merge",
 		}},
 	}
 	routing := upload.RoutingInfo{Routing: []upload.PathInfo{{Hops: hops, Rate: 1000}}}
 
-	if err := upload.UploadFunc(false, 0, us, upload.RedirectImp, routing, false, "e2e", logger); err != nil {
+	if err := upload.RunChunkedUpload(false, 0, us, upload.ProxyUpload, routing, false, "e2e", logger); err != nil {
 		t.Fatalf("redirect upload failed: %v", err)
 	}
 	assertReceived(t, recvDir, "big-dst.bin", want)
 }
 
-func TestUploadFuncMissingSource(t *testing.T) {
+func TestRunChunkedUploadMissingSource(t *testing.T) {
 	logger := testLogger()
 	us := base.UploadStruct{
 		File:   base.File{FileName: "missing.bin", NewFileName: "dst.bin"},
 		Proxy:  base.Proxy{LocalDir: t.TempDir()},
-		Source: base.End{Type: util.LocalDisk},
+		Source: base.StorageEndpoint{Type: util.LocalDisk},
 	}
-	err := upload.UploadFunc(true, 0, us, upload.DirectImp, upload.RoutingInfo{}, false, "e2e", logger)
+	err := upload.RunChunkedUpload(true, 0, us, upload.DirectUpload, upload.RoutingInfo{}, false, "e2e", logger)
 	if !errors.Is(err, upload.ErrFileSizeFailed) {
 		t.Fatalf("err = %v, want ErrFileSizeFailed", err)
 	}
 }
 
-func TestUploadFuncUnsupportedSource(t *testing.T) {
+func TestRunChunkedUploadUnsupportedSource(t *testing.T) {
 	logger := testLogger()
 	us := base.UploadStruct{
 		File:   base.File{FileName: "x", NewFileName: "y"},
-		Source: base.End{Type: "bogus-type"},
+		Source: base.StorageEndpoint{Type: "bogus-type"},
 	}
-	err := upload.UploadFunc(true, 0, us, upload.DirectImp, upload.RoutingInfo{}, false, "e2e", logger)
+	err := upload.RunChunkedUpload(true, 0, us, upload.DirectUpload, upload.RoutingInfo{}, false, "e2e", logger)
 	if !errors.Is(err, upload.ErrInterfaceNotImplemented) {
 		t.Fatalf("err = %v, want ErrInterfaceNotImplemented", err)
 	}

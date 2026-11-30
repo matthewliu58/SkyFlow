@@ -28,7 +28,7 @@ type GetSize struct {
 func NewGetSize(
 	bucketName, region, accessKey, secretKey, endpoint string,
 	usePathStyle bool,
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) *GetSize {
 	gs := &GetSize{
@@ -40,20 +40,20 @@ func NewGetSize(
 		usePathStyle: usePathStyle,
 	}
 	// Same logging logic as GCP
-	logger.Info("NewGetSize", slog.String("pre", pre), slog.Any("GetSize", *gs))
+	logger.Info("NewGetSize", slog.String("pre", logPrefix), slog.Any("GetSize", *gs))
 	return gs
 }
 
 // GetFileSize gets AWS S3 object size (aligned with GCP GetFileSize interface)
 // Returns: file size (bytes), error
-func (g *GetSize) GetFileSize(ctx context.Context, filename string, pre string, logger *slog.Logger) (int64, error) {
+func (g *GetSize) GetFileSize(ctx context.Context, filename string, logPrefix string, logger *slog.Logger) (int64, error) {
 	objectName := filename
 
 	// 1. Listen for ctx cancellation signal, terminate early
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("get s3 file size canceled: %w", ctx.Err())
-		logger.Error("GetS3ObjectSize canceled before connect", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("GetS3ObjectSize canceled before connect", slog.String("pre", logPrefix), slog.Any("err", err))
 		return 0, err
 	default:
 	}
@@ -61,7 +61,7 @@ func (g *GetSize) GetFileSize(ctx context.Context, filename string, pre string, 
 	// 2. Initialize S3 client (with timeout control)
 	s3Client, err := g.initS3Client(ctx)
 	if err != nil {
-		logger.Error("创建 S3 客户端失败", slog.String("pre", pre),
+		logger.Error("创建 S3 客户端失败", slog.String("pre", logPrefix),
 			slog.String("bucketName", g.bucketName),
 			slog.String("objectName", objectName),
 			slog.Any("err", err))
@@ -77,7 +77,7 @@ func (g *GetSize) GetFileSize(ctx context.Context, filename string, pre string, 
 	// 4. Send HeadObject request to get metadata (core: read ContentLength)
 	headResp, err := s3Client.HeadObject(ctx, headInput)
 	if err != nil {
-		logger.Error("获取 S3 Object 元数据失败", slog.String("pre", pre),
+		logger.Error("获取 S3 Object 元数据失败", slog.String("pre", logPrefix),
 			slog.String("bucketName", g.bucketName),
 			slog.String("objectName", objectName),
 			slog.Any("err", err))
@@ -101,7 +101,7 @@ func (g *GetSize) GetFileSize(ctx context.Context, filename string, pre string, 
 	fileSize := headResp.ContentLength
 
 	// 6. Log result (same log fields as GCP)
-	logger.Info("Successfully retrieved S3 Object size", slog.String("pre", pre),
+	logger.Info("Successfully retrieved S3 Object size", slog.String("pre", logPrefix),
 		slog.String("bucketName", g.bucketName),
 		slog.String("objectName", objectName),
 		slog.Int64("file_size_bytes", *fileSize),

@@ -64,7 +64,7 @@ type ChunkTask struct {
 	Chunks     *util.SafeMap
 	ObjectName string
 	Upload     base.UploadStruct
-	Pre        string // Preserve original pre parameter, fully compatible
+	Pre        string // Log prefix
 }
 
 type PathInfo struct {
@@ -95,7 +95,7 @@ func withChunk(chunks *util.SafeMap, index string, fn func(*split.ChunkState)) {
 	})
 }
 
-// StartChunkTimeoutChecker preserves pre parameter, uses context propagation, adds global timeout control
+// StartChunkTimeoutChecker uses context propagation, adds global timeout control
 // New parameter:
 //
 //	globalTimeout - overall checker timeout duration (0 means no limit, controlled only by ctx)
@@ -106,7 +106,7 @@ func StartChunkTimeoutChecker(
 	expire time.Duration,
 	globalTimeout time.Duration, // New: overall checker timeout duration
 	events chan<- ChunkEvent,
-	pre string, // Preserve original pre parameter
+	logPrefix string,
 	logger *slog.Logger,
 ) {
 
@@ -122,7 +122,7 @@ func StartChunkTimeoutChecker(
 	defer ticker.Stop()
 
 	logger.Info("StartChunkTimeoutChecker",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.Duration("interval", interval),
 		slog.Duration("expire", expire),
 		slog.Duration("global_timeout", globalTimeout))
@@ -131,19 +131,19 @@ func StartChunkTimeoutChecker(
 	for {
 		select {
 		case <-ticker.C:
-			expired, finished, hasInitSendingChunk := CollectExpiredChunks(s, expire, pre, logger)
+			expired, finished, hasInitSendingChunk := CollectExpiredChunks(s, expire, logPrefix, logger)
 
 			// Original business logic: check chunk status and send events
 			if !hasInitSendingChunk {
 				if finished {
 					events <- ChunkEvent{Type: ChunkFinished}
-					logger.Info("Chunk checker exit: all chunks finished", slog.String("pre", pre))
+					logger.Info("Chunk checker exit: all chunks finished", slog.String("pre", logPrefix))
 					return // Normal exit
 				}
 				if len(expired) > 0 {
 					events <- ChunkEvent{Type: ChunkExpired, Indexes: expired}
 					logger.Warn("Chunk checker detect expired chunks",
-						slog.String("pre", pre),
+						slog.String("pre", logPrefix),
 						slog.Any("expired_indexes", expired))
 				}
 			}
@@ -153,11 +153,11 @@ func StartChunkTimeoutChecker(
 			err := ctx.Err()
 			if errors.Is(err, context.DeadlineExceeded) {
 				logger.Warn("Chunk checker exit: global timeout reached",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.Duration("timeout", globalTimeout))
 			} else {
 				logger.Info("Chunk checker exit: context canceled",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.Any("err", err))
 			}
 			return // Timeout/cancel exit
@@ -165,18 +165,18 @@ func StartChunkTimeoutChecker(
 	}
 }
 
-// CollectExpiredChunks preserves pre parameter, replaces Acked with status enum
+// CollectExpiredChunks replaces Acked with status enum
 func CollectExpiredChunks(
 	s *util.SafeMap,
 	expire time.Duration,
-	pre string, // Preserve pre parameter
+	logPrefix string,
 	logger *slog.Logger,
 ) (expired map[string]*split.ChunkState, finished, hasInitSendingChunk bool) {
 	now := time.Now()
 	expired = make(map[string]*split.ChunkState)
 	finished = true // Assume all are acked initially
 
-	logger.Info("CollectExpiredChunks", slog.String("pre", pre),
+	logger.Info("CollectExpiredChunks", slog.String("pre", logPrefix),
 		slog.Any("now", now), slog.Any("expire", expire))
 
 	for key := range s.GetAll() {
@@ -193,7 +193,7 @@ func CollectExpiredChunks(
 		// Cannot resubmit before initial transmission completes
 		if status == ChunkStatusInit {
 			logger.Warn("Resubmit rejected, initial transmission is still in progress",
-				slog.String("pre", pre), slog.String("index", c.Index))
+				slog.String("pre", logPrefix), slog.String("index", c.Index))
 			return expired, false, true
 		}
 
@@ -208,14 +208,14 @@ func CollectExpiredChunks(
 	return expired, finished, false
 }
 
-// NewWorkerPool preserves pre parameter, context propagation + new cancel logic
+// NewWorkerPool context propagation + new cancel logic
 func NewWorkerPool(
-	fo base.FileOperateInterfaces,
+	fileOps base.FileOperateInterfaces,
 	queueSize int,
 	routingInfo RoutingInfo,
 	handler func(base.FileOperateInterfaces, ChunkTask, string, *rate.Limiter, bool, string, *slog.Logger) error,
 	inMemory bool,
-	pre string, // Preserve pre parameter
+	logPrefix string,
 	logger *slog.Logger,
 ) *WorkerPool {
 	taskCh := make(chan ChunkTask, queueSize)
@@ -226,38 +226,38 @@ func NewWorkerPool(
 		TaskCh: taskCh,
 		cancel: cancel, // Save cancel function
 	}
-	logger.Info("NewWorkerPool", slog.String("pre", pre), "queueSize", queueSize)
+	logger.Info("NewWorkerPool", slog.String("pre", logPrefix), "queueSize", queueSize)
 
 	// Extract common worker execution function, eliminate duplicate code
 	runWorker := func(workerID int, hops string, limiter *rate.Limiter, workerType string) {
-		logger.Info(fmt.Sprintf("Worker for %s init", workerType), slog.String("pre", pre), "worker", workerID,
+		logger.Info(fmt.Sprintf("Worker for %s init", workerType), slog.String("pre", logPrefix), "worker", workerID,
 			slog.String("hops", hops), slog.Any("limiter", limiter))
 
 		for {
 			select {
 			case <-ctx.Done(): // Listen for cancel signal
-				logger.Info("Worker exit: context canceled", slog.String("pre", pre), "worker", workerID)
+				logger.Info("Worker exit: context canceled", slog.String("pre", logPrefix), "worker", workerID)
 				return
 			case task, ok := <-taskCh: // Listen on task channel (ok=false when closed)
 				if !ok {
-					logger.Info("Worker exit: task channel closed", slog.String("pre", pre), "worker", workerID)
+					logger.Info("Worker exit: task channel closed", slog.String("pre", logPrefix), "worker", workerID)
 					return
 				}
 
 				err := handler(
-					fo,
+					fileOps,
 					task,
 					hops,
 					limiter,
 					inMemory,
-					pre, // Pass pre parameter
+					logPrefix,
 					logger,
 				)
 
 				if err != nil {
-					logger.Error("handle task", slog.String("pre", pre), "worker", workerID, "err", err)
+					logger.Error("handle task", slog.String("pre", logPrefix), "worker", workerID, "err", err)
 				} else {
-					logger.Info("handle task", slog.String("pre", pre), "worker", workerID, "task", task.Index)
+					logger.Info("handle task", slog.String("pre", logPrefix), "worker", workerID, "task", task.Index)
 				}
 			}
 		}
@@ -293,28 +293,28 @@ func (p *WorkerPool) Stop() {
 	}
 }
 
-// ChunkEventLoop preserves pre parameter, status enum replaces Acked + listen for cancel signal
-func ChunkEventLoop(ctx context.Context, fo base.FileOperateInterfaces, upload base.UploadStruct,
+// ChunkEventLoop status enum replaces Acked + listen for cancel signal
+func ChunkEventLoop(ctx context.Context, fileOps base.FileOperateInterfaces, upload base.UploadStruct,
 	chunks *util.SafeMap, workerPool *WorkerPool, events <-chan ChunkEvent, done chan<- error, inMemory bool,
-	pre string, logger *slog.Logger) {
+	logPrefix string, logger *slog.Logger) {
 
-	logger.Info("ChunkEventLoop", slog.String("pre", pre))
+	logger.Info("ChunkEventLoop", slog.String("pre", logPrefix))
 
 	for {
 		select {
 		case ev, ok := <-events: // Listen on events channel (ok=false when closed)
 			if !ok {
-				logger.Error("ChunkEventLoop exit: events channel closed unexpectedly", slog.String("pre", pre))
+				logger.Error("ChunkEventLoop exit: events channel closed unexpectedly", slog.String("pre", logPrefix))
 				done <- fmt.Errorf("chunk events channel closed unexpectedly")
 				return
 			}
 			switch ev.Type {
 			case ChunkExpired:
-				logger.Warn("ChunkExpired", slog.String("pre", pre), "indexes", ev.Indexes)
-				StartChunkSubmitLoop(ctx, chunks, workerPool, upload, true, ev.Indexes, pre, logger)
+				logger.Warn("ChunkExpired", slog.String("pre", logPrefix), "indexes", ev.Indexes)
+				StartChunkSubmitLoop(ctx, chunks, workerPool, upload, true, ev.Indexes, logPrefix, logger)
 
 			case ChunkFinished:
-				logger.Info("ChunkFinished_Time", slog.String("pre", pre),
+				logger.Info("ChunkFinished_Time", slog.String("pre", logPrefix),
 					slog.String("fileName", upload.File.NewFileName), slog.Time("time", time.Now()))
 
 				var parts []string
@@ -327,25 +327,25 @@ func ChunkEventLoop(ctx context.Context, fo base.FileOperateInterfaces, upload b
 
 					// Use enum to check status
 					if status != ChunkStatusCompleted {
-						logger.Error("upload failed", slog.String("pre", pre),
+						logger.Error("upload failed", slog.String("pre", logPrefix),
 							slog.String("fileName", upload.File.NewFileName), "index", index)
 						done <- fmt.Errorf("chunk %s of %s not completed", index, upload.File.NewFileName)
 						return
 					}
-					logger.Info("upload success", slog.String("pre", pre), slog.String("fileName",
+					logger.Info("upload success", slog.String("pre", logPrefix), slog.String("fileName",
 						upload.File.NewFileName), "index", index, "ObjectName", objectName)
 					parts = append(parts, objectName)
 				}
 
 				parts = util.SortPartStrings(parts)
 
-				if fo.ComposeFile == nil {
-					logger.Error("ComposeFile is nil", slog.String("pre", pre))
+				if fileOps.ComposeFile == nil {
+					logger.Error("ComposeFile is nil", slog.String("pre", logPrefix))
 					done <- fmt.Errorf("%w: ComposeFile is nil", ErrInterfaceNotImplemented)
 					return
 				}
-				if err := fo.ComposeFile.ComposeFile(ctx, upload.File.NewFileName, parts, pre, logger); err != nil {
-					logger.Error("Compose failed", slog.String("pre", pre),
+				if err := fileOps.ComposeFile.ComposeFile(ctx, upload.File.NewFileName, parts, logPrefix, logger); err != nil {
+					logger.Error("Compose failed", slog.String("pre", logPrefix),
 						slog.String("fileName", upload.File.NewFileName), slog.Any("err", err))
 					done <- fmt.Errorf("compose %s failed: %w", upload.File.NewFileName, err)
 					return
@@ -353,21 +353,21 @@ func ChunkEventLoop(ctx context.Context, fo base.FileOperateInterfaces, upload b
 
 				// Clean up local parts only after compose succeeded
 				if !inMemory {
-					_ = util.DeleteFilesInDir(upload.Proxy.LocalDir, parts, pre, logger)
+					_ = util.DeleteFilesInDir(upload.Proxy.LocalDir, parts, logPrefix, logger)
 				}
 				done <- nil
 				return
 			}
 
 		case <-ctx.Done(): // Listen for main context cancel signal (timeout/manual termination)
-			logger.Info("ChunkEventLoop exit: context canceled", slog.String("pre", pre), "err", ctx.Err())
+			logger.Info("ChunkEventLoop exit: context canceled", slog.String("pre", logPrefix), "err", ctx.Err())
 			done <- fmt.Errorf("chunk event loop canceled: %w", ctx.Err())
 			return
 		}
 	}
 }
 
-// Submit preserves original logic, compatible with pre
+// Submit preserves original logic, compatible with logPrefix
 func (p *WorkerPool) Submit(task ChunkTask) bool {
 	select {
 	case p.TaskCh <- task:
@@ -378,7 +378,7 @@ func (p *WorkerPool) Submit(task ChunkTask) bool {
 	}
 }
 
-// StartChunkSubmitLoop preserves pre parameter, status enum check + listen for cancel signal
+// StartChunkSubmitLoop status enum check + listen for cancel signal
 func StartChunkSubmitLoop(
 	ctx context.Context,
 	chunks *util.SafeMap,
@@ -386,17 +386,17 @@ func StartChunkSubmitLoop(
 	uploadInfo base.UploadStruct,
 	resubmit bool,
 	resubmitIndexes map[string]*split.ChunkState,
-	pre string, // Preserve pre parameter
+	logPrefix string,
 	logger *slog.Logger,
 ) {
-	logger.Info("StartChunkSubmitLoop", slog.String("pre", pre), "fileName", uploadInfo.File.NewFileName)
+	logger.Info("StartChunkSubmitLoop", slog.String("pre", logPrefix), "fileName", uploadInfo.File.NewFileName)
 	chunks_ := chunks.GetAll()
 
 	for key := range chunks_ {
 		// Check context cancellation on each loop iteration, avoid invalid submissions
 		select {
 		case <-ctx.Done():
-			logger.Info("StartChunkSubmitLoop exit: context canceled", slog.String("pre", pre))
+			logger.Info("StartChunkSubmitLoop exit: context canceled", slog.String("pre", logPrefix))
 			return
 		default:
 			time.Sleep(ChunkSubmitDelay)
@@ -425,17 +425,17 @@ func StartChunkSubmitLoop(
 			Chunks:     chunks,
 			ObjectName: objectName,
 			Upload:     uploadInfo,
-			Pre:        pre, // Assign pre field
+			Pre:        logPrefix, // Assign logPrefix field
 		}
 
 		// Retry until submitted: dropping the task here would leave the chunk in Init
 		// forever, and the timeout checker never emits events while any chunk is Init,
 		// stalling the whole upload until the global timeout.
 		for !workerPool.Submit(task) {
-			logger.Warn("workerPool full, retry submit", slog.String("pre", pre), "index", index)
+			logger.Warn("workerPool full, retry submit", slog.String("pre", logPrefix), "index", index)
 			select {
 			case <-ctx.Done():
-				logger.Info("StartChunkSubmitLoop exit: context canceled", slog.String("pre", pre))
+				logger.Info("StartChunkSubmitLoop exit: context canceled", slog.String("pre", logPrefix))
 				return
 			case <-time.After(TaskSubmitRetryInterval):
 			}
@@ -443,66 +443,66 @@ func StartChunkSubmitLoop(
 	}
 }
 
-func UploadFunc_(
-	clientB bool,
+func NewFileOperateInterfaces(
+	directMode bool,
 	us base.UploadStruct,
-	pre string, // Preserve original pre parameter
+	logPrefix string,
 	logger *slog.Logger) base.FileOperateInterfaces {
 
-	logger.Info("UploadFunc_", slog.String("pre", pre), slog.Any("us", us))
-	fo := base.InitInterface(clientB, us, pre, logger)
+	logger.Info("NewFileOperateInterfaces", slog.String("pre", logPrefix), slog.Any("us", us))
+	fileOps := base.InitInterface(directMode, us, logPrefix, logger)
 
-	return fo
+	return fileOps
 }
 
-// Upload is the core entry point: preserves pre parameter, context propagation + unified cancel all goroutines
-func UploadFunc(
-	clientB bool,
+// RunChunkedUpload is the core entry point: context propagation + unified cancel all goroutines
+func RunChunkedUpload(
+	directMode bool,
 	fileSize int64,
 	us base.UploadStruct,
 	handler func(base.FileOperateInterfaces, ChunkTask, string, *rate.Limiter, bool, string, *slog.Logger) error,
 	routing RoutingInfo,
 	noSplitB bool,
-	pre string, // Preserve original pre parameter
+	logPrefix string,
 	logger *slog.Logger) error {
 
-	logger.Info("UploadFunc", slog.String("pre", pre), slog.Any("us", us))
+	logger.Info("RunChunkedUpload", slog.String("pre", logPrefix), slog.Any("us", us))
 
 	// Core fix 1: create cancelable context with global timeout (manage all goroutines)
 	ctx, cancel := context.WithTimeout(context.Background(), UploadTimeout)
 	defer func() {
 		cancel() // Cancel context regardless of normal/abnormal exit
-		logger.Info("Upload context canceled", slog.String("pre", pre))
+		logger.Info("Upload context canceled", slog.String("pre", logPrefix))
 	}()
 
 	// 1. Initialize interface
-	fo := base.InitInterface(clientB, us, pre, logger)
+	fileOps := base.InitInterface(directMode, us, logPrefix, logger)
 
 	// 3. Get actual file length
 	var err error
 	if fileSize <= 0 {
-		if fo.GetFileSize == nil {
+		if fileOps.GetFileSize == nil {
 			logger.Info("GetFileSize is nil, use default implementation")
 			return fmt.Errorf("%w: GetFileSize is nil", ErrInterfaceNotImplemented)
 		}
-		fileSize, err = fo.GetFileSize.GetFileSize(ctx, us.File.FileName, pre, logger)
+		fileSize, err = fileOps.GetFileSize.GetFileSize(ctx, us.File.FileName, logPrefix, logger)
 		if err != nil {
-			logger.Error("Get file size failed", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("Get file size failed", slog.String("pre", logPrefix), slog.Any("err", err))
 			return fmt.Errorf("%w: %s", ErrFileSizeFailed, err.Error())
 		}
 	}
-	logger.Info("Get file size success", slog.String("pre", pre),
+	logger.Info("Get file size success", slog.String("pre", logPrefix),
 		slog.Int64("size", fileSize))
 
 	// 4. Split file into chunks
 	chunks := util.NewSafeMap()
 	_, err = split.SplitFilebyRange(fileSize, us.File.FileStart, us.File.FileLength,
-		us.File.FileName, us.File.NewFileName, noSplitB, chunks, pre, logger)
+		us.File.FileName, us.File.NewFileName, noSplitB, chunks, logPrefix, logger)
 	if err != nil {
-		logger.Error("Split file failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("Split file failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return fmt.Errorf("%w: %s", ErrChunkSplitFailed, err.Error())
 	} else {
-		logger.Info("Split file success", slog.String("pre", pre), slog.Int64("size", fileSize))
+		logger.Info("Split file success", slog.String("pre", logPrefix), slog.Int64("size", fileSize))
 	}
 
 	//inMemory := false
@@ -517,77 +517,77 @@ func UploadFunc(
 	done := make(chan error, 1)
 	events := make(chan ChunkEvent, QueueBufferSize)
 	// Start timeout checker (pass ctx with timeout)
-	go StartChunkTimeoutChecker(ctx, chunks, CheckInterval, ChunkExpireTime, UploadTimeout, events, pre, logger)
+	go StartChunkTimeoutChecker(ctx, chunks, CheckInterval, ChunkExpireTime, UploadTimeout, events, logPrefix, logger)
 
 	// Start consumer, default one HTTP concurrency
-	workerPool := NewWorkerPool(fo, QueueBufferSize, routing, handler, inMemory, pre, logger)
+	workerPool := NewWorkerPool(fileOps, QueueBufferSize, routing, handler, inMemory, logPrefix, logger)
 	defer workerPool.Stop() // Core fix 2: terminate worker pool on exit
 
 	// Events consumer (pass ctx with timeout)
-	go ChunkEventLoop(ctx, fo, us, chunks, workerPool, events, done, inMemory, pre, logger)
+	go ChunkEventLoop(ctx, fileOps, us, chunks, workerPool, events, done, inMemory, logPrefix, logger)
 
 	// 4. Start chunk upload (pass ctx with timeout)
-	go StartChunkSubmitLoop(ctx, chunks, workerPool, us, false, nil, pre, logger)
+	go StartChunkSubmitLoop(ctx, chunks, workerPool, us, false, nil, logPrefix, logger)
 
 	newFileName := us.File.NewFileName
 	select {
 	case err = <-done:
 		if err != nil {
-			logger.Error("Upload failed", slog.String("pre", pre),
+			logger.Error("Upload failed", slog.String("pre", logPrefix),
 				slog.String("newFileName", newFileName), slog.Any("err", err))
 			return fmt.Errorf("upload %s failed: %w", newFileName, err)
 		}
-		logger.Info("Function finished", slog.String("pre", pre), slog.String("newFileName", newFileName))
+		logger.Info("Function finished", slog.String("pre", logPrefix), slog.String("newFileName", newFileName))
 	case <-ctx.Done():
 		// Timeout/cancel triggered
 		err = ctx.Err()
 		if errors.Is(err, context.DeadlineExceeded) {
-			logger.Warn("Timeout exit", slog.String("pre", pre), slog.String("newFileName", newFileName))
+			logger.Warn("Timeout exit", slog.String("pre", logPrefix), slog.String("newFileName", newFileName))
 			return fmt.Errorf("%w: %s", ErrUploadTimeout, newFileName)
 		}
-		logger.Info("Upload canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Info("Upload canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return fmt.Errorf("upload canceled: %w", err)
 	}
 
-	logger.Info("UploadFunc finished", slog.String("pre", pre), slog.String("newFileName", newFileName))
+	logger.Info("RunChunkedUpload finished", slog.String("pre", logPrefix), slog.String("newFileName", newFileName))
 	return nil
 }
 
-// GetTransferReader preserves pre parameter, context propagation
+// GetTransferReader context propagation
 func GetTransferReader(
 	ctx context.Context,
-	fo base.FileOperateInterfaces,
+	fileOps base.FileOperateInterfaces,
 	upload base.UploadStruct,
 	start, length int64,
 	objectName string,
 	inMemory bool,
-	pre string, // Preserve pre parameter
+	logPrefix string,
 	logger *slog.Logger,
 ) (io.ReadCloser, error) {
 
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled before start: %w", ctx.Err())
-		logger.Error("GetTransferReader canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("GetTransferReader canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return nil, err
 	default:
 	}
 
 	var reader io.ReadCloser
 	var err error
-	if fo.DownloadFile == nil {
-		logger.Error("DownloadFile is nil", slog.String("pre", pre))
+	if fileOps.DownloadFile == nil {
+		logger.Error("DownloadFile is nil", slog.String("pre", logPrefix))
 		return nil, fmt.Errorf("%w: DownloadFile is nil", ErrInterfaceNotImplemented)
 	}
-	reader, err = fo.DownloadFile.DownloadFile(ctx, upload.File.FileName, objectName,
-		start, length, "", inMemory, pre, logger)
+	reader, err = fileOps.DownloadFile.DownloadFile(ctx, upload.File.FileName, objectName,
+		start, length, "", inMemory, logPrefix, logger)
 	if err != nil {
-		logger.Error("GetTransferReader failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("GetTransferReader failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return nil, err
 	}
 
 	logger.Info("GetTransferReader success",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("fileName", upload.File.FileName),
 		slog.Int64("start", start),
 		slog.Int64("length", length),

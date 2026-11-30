@@ -29,10 +29,10 @@ var (
 // ParseHeadersAndBuildUploadInfo one-stop request header parsing, validation, UploadInfo construction
 // Input: Gin context, log prefix, logger
 // Output: constructed UploadInfo / whether response has been sent to client / error
-func ParseHeadersAndBuildUploadInfo(c *gin.Context, pre string,
+func ParseHeadersAndBuildUploadInfo(c *gin.Context, logPrefix string,
 	logger *slog.Logger) (base.UploadStruct, int64, error) {
 
-	logger.Info("Start parsing upload info", slog.String("pre", pre))
+	logger.Info("Start parsing upload info", slog.String("pre", logPrefix))
 
 	//todo file size can be passed via header to avoid calculation
 	var fileSize int64
@@ -41,16 +41,16 @@ func ParseHeadersAndBuildUploadInfo(c *gin.Context, pre string,
 			fileSize = parsedSize
 		} else {
 			logger.Warn("Failed to parse file size, will calculate from source",
-				slog.String("pre", pre), slog.String("sizeStr", sizeStr))
+				slog.String("pre", logPrefix), slog.String("sizeStr", sizeStr))
 		}
 	} else {
-		logger.Warn("File size not found in header, will calculate from source", slog.String("pre", pre))
+		logger.Warn("File size not found in header, will calculate from source", slog.String("pre", logPrefix))
 	}
 
 	var req base.UploadStruct
 	if err := c.ShouldBindJSON(&req); err != nil {
 		errMsg := fmt.Sprintf("Failed to parse request body: %v", err)
-		logger.Error(errMsg, slog.String("pre", pre))
+		logger.Error(errMsg, slog.String("pre", logPrefix))
 		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
 		return base.UploadStruct{}, 0, fmt.Errorf("%s", errMsg)
 	}
@@ -59,7 +59,7 @@ func ParseHeadersAndBuildUploadInfo(c *gin.Context, pre string,
 		req.Proxy.LocalDir = LocalBaseDir
 	}
 
-	logger.Info("TransferConfig", slog.String("pre", pre), slog.Any("req", req))
+	logger.Info("TransferConfig", slog.String("pre", logPrefix), slog.Any("req", req))
 	return req, fileSize, nil
 }
 
@@ -80,9 +80,9 @@ func V1ClientUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 		}
 
 		// 2. Call client direct upload to upload file to storage service (service C)
-		// UploadDirectImp: client direct upload implementation (differs from V1 proxy forwarding)
-		// Parameters: uploadInfo-upload info; UploadDirectImp-direct upload function; true-enable concurrency; requestID-request ID; logger-log instance
-		if err = upload.UploadFunc(true, fileSize, uploadInfo, upload.DirectImp,
+		// UploadDirectUpload: client direct upload implementation (differs from V1 proxy forwarding)
+		// Parameters: uploadInfo-upload info; UploadDirectUpload-direct upload function; true-enable concurrency; requestID-request ID; logger-log instance
+		if err = upload.RunChunkedUpload(true, fileSize, uploadInfo, upload.DirectUpload,
 			upload.RoutingInfo{}, false, requestID, logger); err != nil {
 			logger.Error("client direct upload failed",
 				slog.String("requestID", requestID), slog.Any("err", err))
@@ -107,38 +107,38 @@ func V1ClientUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 func V1ProxyUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Generate unique request ID for log tracking
-		pre := c.GetHeader("X-Pre")
-		if len(pre) <= 0 {
-			pre = util.GenerateRandomLetters(5)
+		logPrefix := c.GetHeader("X-Pre")
+		if len(logPrefix) <= 0 {
+			logPrefix = util.GenerateRandomLetters(5)
 		}
-		logger.Info("V1ProxyUploadHandler start", slog.String("pre", pre))
+		logger.Info("V1ProxyUploadHandler start", slog.String("pre", logPrefix))
 
 		// 1. Parse request headers and body, build basic upload info
-		uploadInfo, fileSize, err := ParseHeadersAndBuildUploadInfo(c, pre, logger)
+		uploadInfo, fileSize, err := ParseHeadersAndBuildUploadInfo(c, logPrefix, logger)
 		if err != nil {
 			return // Error already handled inside ParseHeadersAndBuildUploadInfo with response returned
 		}
 
 		// 2. Call service B to get routing info
-		routingInfo, err := getRoutingInfoFromServiceControlPlane(uploadInfo, pre, logger)
+		routingInfo, err := getRoutingInfoFromServiceControlPlane(uploadInfo, logPrefix, logger)
 		if err != nil {
-			handleError(c, logger, pre, http.StatusInternalServerError, "get routing info failed", err)
+			handleError(c, logger, logPrefix, http.StatusInternalServerError, "get routing info failed", err)
 			return
 		}
 		if len(routingInfo.Routing) == 0 {
-			handleError(c, logger, pre, http.StatusBadRequest, "routing info is empty", nil)
+			handleError(c, logger, logPrefix, http.StatusBadRequest, "routing info is empty", nil)
 			return
 		}
 
 		// 3. Upload file to service C
-		if err = upload.UploadFunc(false, fileSize, uploadInfo, upload.RedirectImp,
-			routingInfo, false, pre, logger); err != nil {
-			handleError(c, logger, pre, http.StatusInternalServerError, "upload to service C failed", err)
+		if err = upload.RunChunkedUpload(false, fileSize, uploadInfo, upload.ProxyUpload,
+			routingInfo, false, logPrefix, logger); err != nil {
+			handleError(c, logger, logPrefix, http.StatusInternalServerError, "upload to service C failed", err)
 			return
 		}
 
 		// 4. Return success response
-		logger.Info("V1ProxyUploadHandler success", slog.String("pre", pre),
+		logger.Info("V1ProxyUploadHandler success", slog.String("pre", logPrefix),
 			slog.String("fileName", uploadInfo.File.FileName),
 			slog.String("objectName", uploadInfo.File.NewFileName))
 		c.JSON(http.StatusOK, gin.H{
@@ -150,18 +150,18 @@ func V1ProxyUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 }
 
 // getRoutingInfoFromServiceControlPlane calls the control plane to get routing info
-func getRoutingInfoFromServiceControlPlane(uploadInfo base.UploadStruct, pre string,
+func getRoutingInfoFromServiceControlPlane(uploadInfo base.UploadStruct, logPrefix string,
 	logger *slog.Logger) (upload.RoutingInfo, error) {
 
 	// Build request to call service B
 	reqBodyBytes, err := json.Marshal(uploadInfo.EndPoints)
 	if err != nil {
-		logger.Error("marshal endpoints failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("marshal endpoints failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return upload.RoutingInfo{}, err
 	}
-	req, err := http.NewRequest("POST", config.Config_.ControlHost+RoutingURL, bytes.NewReader(reqBodyBytes))
+	req, err := http.NewRequest("POST", config.Current.ControlHost+RoutingURL, bytes.NewReader(reqBodyBytes))
 	if err != nil {
-		logger.Error("build service B request failed", slog.String("pre", pre),
+		logger.Error("build service B request failed", slog.String("pre", logPrefix),
 			slog.String("err", err.Error()))
 		return upload.RoutingInfo{}, err
 	}
@@ -169,13 +169,13 @@ func getRoutingInfoFromServiceControlPlane(uploadInfo base.UploadStruct, pre str
 	// Set request headers
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(util.HeaderFileName, uploadInfo.File.NewFileName)
-	req.Header.Set("X-Pre", pre)
+	req.Header.Set("X-Pre", logPrefix)
 
 	// Send request to service B
 	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		logger.Error("call service B failed", slog.String("pre", pre), slog.String("err", err.Error()))
+		logger.Error("call service B failed", slog.String("pre", logPrefix), slog.String("err", err.Error()))
 		return upload.RoutingInfo{}, err
 	}
 	defer resp.Body.Close()
@@ -183,7 +183,7 @@ func getRoutingInfoFromServiceControlPlane(uploadInfo base.UploadStruct, pre str
 	// Read service B response
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		logger.Error("read service B response failed", slog.String("pre", pre),
+		logger.Error("read service B response failed", slog.String("pre", logPrefix),
 			slog.String("err", err.Error()))
 		return upload.RoutingInfo{}, err
 	}
@@ -197,7 +197,7 @@ func getRoutingInfoFromServiceControlPlane(uploadInfo base.UploadStruct, pre str
 	// Parse service B response
 	var apiResp ApiResponse
 	if err = json.Unmarshal(respBody, &apiResp); err != nil {
-		logger.Error("unmarshal service B response failed", slog.String("pre", pre),
+		logger.Error("unmarshal service B response failed", slog.String("pre", logPrefix),
 			slog.String("err", err.Error()))
 		return upload.RoutingInfo{}, err
 	}
@@ -205,29 +205,29 @@ func getRoutingInfoFromServiceControlPlane(uploadInfo base.UploadStruct, pre str
 	// Parse routing info
 	reqDataBytes, err := json.Marshal(apiResp.Data)
 	if err != nil {
-		logger.Error("marshal routing data failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("marshal routing data failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return upload.RoutingInfo{}, err
 	}
-	logger.Info("get service control plane response", slog.String("pre", pre),
+	logger.Info("get service control plane response", slog.String("pre", logPrefix),
 		slog.String("responseData", string(reqDataBytes)))
 	var routingInfo upload.RoutingInfo
 	if err = json.Unmarshal(reqDataBytes, &routingInfo); err != nil {
-		logger.Error("unmarshal routing info failed", slog.String("pre", pre),
+		logger.Error("unmarshal routing info failed", slog.String("pre", logPrefix),
 			slog.String("err", err.Error()))
 		return upload.RoutingInfo{}, err
 	}
 
-	logger.Info("get routing info success", slog.String("pre", pre), slog.Any("routingInfo", routingInfo))
+	logger.Info("get routing info success", slog.String("pre", logPrefix), slog.Any("routingInfo", routingInfo))
 	return routingInfo, nil
 }
 
 // handleError unified error handling: log and return standardized response
-func handleError(c *gin.Context, logger *slog.Logger, pre string, statusCode int, msg string, err error) {
+func handleError(c *gin.Context, logger *slog.Logger, logPrefix string, statusCode int, msg string, err error) {
 	errMsg := msg
 	if err != nil {
 		errMsg = msg + ": " + err.Error()
 	}
-	logger.Error(errMsg, slog.String("pre", pre))
+	logger.Error(errMsg, slog.String("pre", logPrefix))
 	c.JSON(statusCode, gin.H{
 		"error": errMsg,
 	})

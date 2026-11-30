@@ -10,7 +10,7 @@ import (
 )
 
 var (
-	Config_  *Config
+	Current  *Config
 	PublicIp string
 )
 
@@ -19,7 +19,7 @@ type Config struct {
 	Port              string `yaml:"port"`           // Service port
 	ControlHost       string `yaml:"control_host"`   // Control plane API address
 	LocalBaseDir      string `yaml:"local_base_dir"` // Local upload directory
-	GCPServiceAccount string `yaml:"gcp_service_account"`
+	GCPServiceAccount string `yaml:"gcpCfgservice_account"`
 }
 
 // ReadYamlConfig reads the config.yaml file in the same directory

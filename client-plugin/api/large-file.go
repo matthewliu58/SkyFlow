@@ -21,6 +21,10 @@ const (
 	LargeFileUploadTimeout = 5 * time.Minute
 )
 
+// nodePort is the port every proxy/client node listens on. A variable (not a
+// constant) so tests can redirect tasks to an ephemeral fake node.
+var nodePort = "8080"
+
 type VM struct {
 	IP     string `json:"ip" form:"ip"`
 	Weight int64  `json:"weight" form:"weight"`
@@ -34,112 +38,118 @@ type LargeFile struct {
 func V1ProxyLargeUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Generate unique request ID for log tracking
-		pre := util.GenerateRandomLetters(5)
-		logger.Info("V1ProxyLargeUploadHandler start", slog.String("pre", pre))
-		processUploadLogic(c, false, pre, logger)
-		logger.Info("V1ProxyLargeUploadHandler end", slog.String("pre", pre))
+		logPrefix := util.GenerateRandomLetters(5)
+		logger.Info("V1ProxyLargeUploadHandler start", slog.String("pre", logPrefix))
+		handleLargeUpload(c, false, logPrefix, logger)
+		logger.Info("V1ProxyLargeUploadHandler end", slog.String("pre", logPrefix))
 	}
 }
 
 func V1ClientLargeUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Generate unique request ID for log tracking
-		pre := util.GenerateRandomLetters(5)
-		logger.Info("V1ClientLargeUploadHandler start", slog.String("pre", pre))
-		processUploadLogic(c, true, pre, logger)
-		logger.Info("V1ClientLargeUploadHandler end", slog.String("pre", pre))
+		logPrefix := util.GenerateRandomLetters(5)
+		logger.Info("V1ClientLargeUploadHandler start", slog.String("pre", logPrefix))
+		handleLargeUpload(c, true, logPrefix, logger)
+		logger.Info("V1ClientLargeUploadHandler end", slog.String("pre", logPrefix))
 	}
 }
 
-func processUploadLogic(c *gin.Context, clientB bool, pre string, logger *slog.Logger) {
+func handleLargeUpload(c *gin.Context, directMode bool, logPrefix string, logger *slog.Logger) {
 
-	logger.Info("Start processing upload logic", slog.String("pre", pre), slog.Any("client", clientB))
+	logger.Info("Start processing upload logic", slog.String("pre", logPrefix), slog.Any("client", directMode))
 
 	// 1. Parse request headers and body, build basic upload info
-	largeFile, err := ParseHeadersAndBuildUploadInfo_(c, pre, logger)
+	largeFile, err := ParseHeadersAndBuildUploadInfo_(c, logPrefix, logger)
 	if err != nil {
 		return // Error already handled inside ParseHeadersAndBuildUploadInfo with response returned
 	}
-	fo := upload.UploadFunc_(clientB, largeFile.Upload, pre, logger)
+	fileOps := upload.NewFileOperateInterfaces(directMode, largeFile.Upload, logPrefix, logger)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Compose may take much longer than the size query; align with the node
+	// upload timeout instead of a short 10s budget.
+	ctx, cancel := context.WithTimeout(context.Background(), LargeFileUploadTimeout)
 	defer func() {
 		cancel() // Cancel context on both normal and abnormal exit
-		logger.Info("Large upload context canceled", slog.String("pre", pre))
+		logger.Info("Large upload context canceled", slog.String("pre", logPrefix))
 	}()
 
 	up := largeFile.Upload
-	if fo.GetFileSize == nil {
+	if fileOps.GetFileSize == nil {
 		err := fmt.Errorf("GetFileSize is nil")
-		logger.Error("GetFileSize is nil", slog.String("pre", pre), slog.String("error", err.Error()))
-		handleError(c, logger, pre, http.StatusInternalServerError, "GetFileSize is nil", err)
+		logger.Error("GetFileSize is nil", slog.String("pre", logPrefix), slog.String("error", err.Error()))
+		handleError(c, logger, logPrefix, http.StatusInternalServerError, "GetFileSize is nil", err)
 		return // Added return, original code was missing return which would continue execution
 	}
-	l, err := fo.GetFileSize.GetFileSize(ctx, up.File.FileName, pre, logger)
+	l, err := fileOps.GetFileSize.GetFileSize(ctx, up.File.FileName, logPrefix, logger)
 	if err != nil {
-		handleError(c, logger, pre, http.StatusInternalServerError, "GetFileSize failed", err)
+		handleError(c, logger, logPrefix, http.StatusInternalServerError, "GetFileSize failed", err)
 		return
 	} else {
-		logger.Info("GetFileSize success", slog.String("pre", pre), slog.Int64("size", l))
+		logger.Info("GetFileSize success", slog.String("pre", logPrefix), slog.Int64("size", l))
 	}
 
-	list, err := ProcessLargeFileUpload(clientB, largeFile, l, pre, logger)
+	list, err := ProcessLargeFileUpload(directMode, largeFile, l, logPrefix, logger)
 	if err != nil {
-		handleError(c, logger, pre, http.StatusInternalServerError, "ProcessLargeFileUpload failed", err)
+		handleError(c, logger, logPrefix, http.StatusInternalServerError, "ProcessLargeFileUpload failed", err)
 		return
 	} else {
-		logger.Info("ProcessLargeFileUpload success", slog.String("pre", pre), slog.Any("list", list))
+		logger.Info("ProcessLargeFileUpload success", slog.String("pre", logPrefix), slog.Any("list", list))
 	}
 
-	if len(list) > 1 {
+	// Always compose: even a single chunk must be renamed from its part name
+	// to the final object name (compose implementations handle the 1-part case).
+	if len(list) > 0 {
 		list = util.SortPartStrings(list)
-		if fo.ComposeFile == nil {
+		if fileOps.ComposeFile == nil {
 			err := fmt.Errorf("ComposeFile is nil")
-			logger.Error("ComposeFile is nil", slog.String("pre", pre), slog.String("error", err.Error()))
-			handleError(c, logger, pre, http.StatusInternalServerError, "ComposeFile is nil", err)
+			logger.Error("ComposeFile is nil", slog.String("pre", logPrefix), slog.String("error", err.Error()))
+			handleError(c, logger, logPrefix, http.StatusInternalServerError, "ComposeFile is nil", err)
 			return // Added return, original code was missing return which would continue execution
 		}
-		err := fo.ComposeFile.ComposeFile(ctx, up.File.FileName, list, pre, logger)
+		// Merge into the destination name: chunks are named after NewFileName,
+		// consistent with ChunkEventLoop in the normal upload flow.
+		err := fileOps.ComposeFile.ComposeFile(ctx, up.File.NewFileName, list, logPrefix, logger)
 		if err != nil {
-			handleError(c, logger, pre, http.StatusInternalServerError, "ComposeFile failed", err)
+			handleError(c, logger, logPrefix, http.StatusInternalServerError, "ComposeFile failed", err)
 			return
 		}
 	}
-	logger.Info("processUploadLogic finished", slog.String("pre", pre))
+	logger.Info("handleLargeUpload finished", slog.String("pre", logPrefix))
 	c.JSON(http.StatusOK, gin.H{"status": "success", "data": list})
 }
 
-func ParseHeadersAndBuildUploadInfo_(c *gin.Context, pre string, logger *slog.Logger) (LargeFile, error) {
+func ParseHeadersAndBuildUploadInfo_(c *gin.Context, logPrefix string, logger *slog.Logger) (LargeFile, error) {
 
-	logger.Info("Start parsing upload info", slog.String("pre", pre))
+	logger.Info("Start parsing upload info", slog.String("pre", logPrefix))
 
 	var req LargeFile
 	if err := c.ShouldBindJSON(&req); err != nil {
 		errMsg := fmt.Sprintf("Failed to parse request body: %v", err)
-		logger.Error(errMsg, slog.String("pre", pre))
+		logger.Error(errMsg, slog.String("pre", logPrefix))
 		c.JSON(http.StatusBadRequest, gin.H{"error": errMsg})
 		return LargeFile{}, fmt.Errorf("%s", errMsg)
 	}
 
-	logger.Info("ParseHeadersAndBuildUploadInfo_", slog.String("pre", pre), slog.Any("req", req))
+	logger.Info("ParseHeadersAndBuildUploadInfo_", slog.String("pre", logPrefix), slog.Any("req", req))
 	return req, nil
 }
 
 // Function returns: []string (split file name list), error
-func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre string, logger *slog.Logger) ([]string, error) {
+func ProcessLargeFileUpload(directMode bool, largeFile LargeFile, size int64, logPrefix string, logger *slog.Logger) ([]string, error) {
 	// Store split file name list
 	var splitFileNames []string
 
 	// 1. Basic parameter validation
 	logger.Info("starting large file chunk upload processing",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("func", "ProcessLargeFileUpload"),
 	)
 
 	if len(largeFile.VMs) == 0 {
 		err := fmt.Errorf("no available VM nodes")
 		logger.Error("parameter validation failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("func", "ProcessLargeFileUpload"),
 			slog.String("error", err.Error()),
 		)
@@ -150,7 +160,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 	if file.FileLength == 0 {
 		file.FileLength = size
 		logger.Info("file length is 0, using provided size",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("func", "ProcessLargeFileUpload"),
 			slog.Int64("file_length", file.FileLength),
 		)
@@ -162,7 +172,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 		totalWeight += vm.Weight
 	}
 	logger.Info("VM total weight calculation complete",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("func", "ProcessLargeFileUpload"),
 		slog.Int64("total_weight", totalWeight),
 	)
@@ -170,7 +180,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 	if totalWeight == 0 {
 		err := fmt.Errorf("total weight of all VMs cannot be 0")
 		logger.Error("weight validation failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("func", "ProcessLargeFileUpload"),
 			slog.String("error", err.Error()),
 		)
@@ -179,15 +189,31 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 
 	// 3. Calculate chunks (round to ensure total length consistency)
 	var offset int64 = file.FileStart
-	vmTasks := make(map[string]base.UploadStruct) // Store upload task per VM
+	fileEnd := file.FileStart + file.FileLength
+	// Slice instead of a map keyed by IP: duplicate IPs must not silently drop
+	// tasks, and submission order stays deterministic.
+	type vmTask struct {
+		ip   string
+		task base.UploadStruct
+	}
+	var vmTasks []vmTask
 
 	for i, vm := range largeFile.VMs {
+		remaining := fileEnd - offset
+		if remaining <= 0 {
+			break // File fully covered by earlier VMs
+		}
+
 		// Calculate bytes allocated to current VM (rounded)
 		allocatedLength := (file.FileLength*vm.Weight + totalWeight/2) / totalWeight
 
-		// Last VM handles remaining bytes (avoid total length inconsistency from rounding)
-		if i == len(largeFile.VMs)-1 {
-			allocatedLength = file.FileStart + file.FileLength - offset
+		// Last VM handles remaining bytes; cap any rounded overshoot so the
+		// final VM never gets a negative length.
+		if i == len(largeFile.VMs)-1 || allocatedLength > remaining {
+			allocatedLength = remaining
+		}
+		if allocatedLength <= 0 {
+			continue // Zero-weight VM or nothing left to assign
 		}
 
 		// Build current VM's upload struct
@@ -195,15 +221,16 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 		uploadTask.File.FileStart = offset
 		uploadTask.File.FileLength = allocatedLength
 
-		// Generate chunk file name
-		splitFileName := fmt.Sprintf("%s_%d", file.NewFileName, i)
+		// Generate chunk file name (".part.N" so util.SortPartStrings can order
+		// it numerically at merge time)
+		splitFileName := fmt.Sprintf("%s.part.%d", file.NewFileName, i)
 		uploadTask.File.NewFileName = splitFileName
 		// Add chunk file name to list
 		splitFileNames = append(splitFileNames, splitFileName)
 
-		vmTasks[vm.IP] = uploadTask
+		vmTasks = append(vmTasks, vmTask{ip: vm.IP, task: uploadTask})
 		logger.Info("VM chunk calculation complete",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("func", "ProcessLargeFileUpload"),
 			slog.String("vm_ip", vm.IP),
 			slog.String("new_file_name", splitFileName),
@@ -218,21 +245,21 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 	var errs []error
 
 	logger.Info("starting concurrent upload requests",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("func", "ProcessLargeFileUpload"),
 		slog.Int("task_count", len(vmTasks)),
 		slog.Duration("timeout", LargeFileUploadTimeout),
 	)
 
-	for ip, task := range vmTasks {
+	for _, vt := range vmTasks {
 		wg.Add(1)
 		go func(ip string, task base.UploadStruct) {
 			defer wg.Done()
 
 			// Construct request URL
-			url := fmt.Sprintf("http://%s:8080/api/v1/proxy/upload", ip)
-			if cleintB {
-				url = fmt.Sprintf("http://%s:8080/api/v1/client/upload", ip)
+			url := fmt.Sprintf("http://%s:%s/api/v1/proxy/upload", ip, nodePort)
+			if directMode {
+				url = fmt.Sprintf("http://%s:%s/api/v1/client/upload", ip, nodePort)
 			}
 
 			// Serialize upload struct to JSON
@@ -243,7 +270,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 				errs = append(errs, finalErr)
 				mu.Unlock()
 				logger.Error("task serialization failed",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("func", "ProcessLargeFileUpload"),
 					slog.String("vm_ip", ip),
 					slog.String("error", finalErr.Error()),
@@ -258,7 +285,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 				errs = append(errs, finalErr)
 				mu.Unlock()
 				logger.Error("create request failed",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("func", "ProcessLargeFileUpload"),
 					slog.String("vm_ip", ip),
 					slog.String("error", finalErr.Error()),
@@ -267,8 +294,8 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 			}
 
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-Pre", pre)
-			//token, err := util.GetGCPShortToken(context.Background(), config.Config_.GCPServiceAccount, pre, logger)
+			req.Header.Set("X-Pre", logPrefix)
+			//token, err := util.GetGCPShortToken(context.Background(), config.Current.GCPServiceAccount, logPrefix, logger)
 			//if err != nil {
 			//	mu.Lock()
 			//	finalErr := fmt.Errorf("failed to get GCP short token (%s): %v", ip, err)
@@ -277,7 +304,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 			//}
 			//req.Header.Set("Authorization", "Bearer "+token)
 
-			logger.Info("upload request ready to send", slog.String("pre", pre), slog.Time("time", time.Now()))
+			logger.Info("upload request ready to send", slog.String("pre", logPrefix), slog.Time("time", time.Now()))
 
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
@@ -286,7 +313,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 				errs = append(errs, finalErr)
 				mu.Unlock()
 				logger.Error("HTTP request send failed",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("func", "ProcessLargeFileUpload"),
 					slog.String("vm_ip", ip),
 					slog.String("error", finalErr.Error()),
@@ -302,7 +329,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 				errs = append(errs, finalErr)
 				mu.Unlock()
 				logger.Error("VM response status abnormal",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("func", "ProcessLargeFileUpload"),
 					slog.String("vm_ip", ip),
 					slog.Int("response_status", resp.StatusCode),
@@ -319,7 +346,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 				errs = append(errs, finalErr)
 				mu.Unlock()
 				logger.Error("response body read failed",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("func", "ProcessLargeFileUpload"),
 					slog.String("vm_ip", ip),
 					slog.String("error", finalErr.Error()),
@@ -328,11 +355,11 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 			}
 
 			logger.Info("VM upload request processed successfully",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("func", "ProcessLargeFileUpload"),
 				slog.String("vm_ip", ip),
 			)
-		}(ip, task)
+		}(vt.ip, vt.task)
 	}
 
 	// Wait logic with timeout
@@ -346,11 +373,11 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 	case <-done:
 		// All goroutines completed normally
 	case <-time.After(LargeFileUploadTimeout):
-		// Timeout triggered
+		// Timeout triggered. Workers may still be running and appending to
+		// errs under mu, so do NOT touch errs here; just return the error.
 		finalErr := fmt.Errorf("upload task timed out (timeout: %v), some VMs may not have completed", LargeFileUploadTimeout)
-		errs = append(errs, finalErr)
 		logger.Error("upload task timed out",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("func", "ProcessLargeFileUpload"),
 			slog.Duration("timeout", LargeFileUploadTimeout),
 			slog.String("error", finalErr.Error()),
@@ -360,7 +387,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 
 	if len(errs) <= 0 {
 		logger.Info("all VM upload requests completed successfully",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("func", "ProcessLargeFileUpload"),
 			slog.Any("split_file_names", splitFileNames),
 		)
@@ -368,7 +395,7 @@ func ProcessLargeFileUpload(cleintB bool, largeFile LargeFile, size int64, pre s
 	}
 
 	logger.Error("partial VM upload requests failed",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("func", "ProcessLargeFileUpload"),
 		slog.Any("error", errs),
 		slog.Any("split_file_names", splitFileNames),

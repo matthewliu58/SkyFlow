@@ -1,4 +1,4 @@
-package remote_client
+package remoteclient
 
 import (
 	"bytes"
@@ -24,7 +24,7 @@ type Upload struct {
 // NewUpload Initialize new Upload struct following unified style
 func NewUpload(
 	serverURL, localBaseDir string,
-	pre string, // Log prefix (keep consistent with previous)
+	logPrefix string, // Log prefix (keep consistent with previous)
 	logger *slog.Logger, // Log instance (keep consistent with previous)
 ) *Upload {
 	u := &Upload{
@@ -32,7 +32,7 @@ func NewUpload(
 		localBaseDir: localBaseDir,
 	}
 	// Same log printing logic as other init functions
-	logger.Info("NewUpload", slog.String("pre", pre), slog.Any("Upload", *u))
+	logger.Info("NewUpload", slog.String("pre", logPrefix), slog.Any("Upload", *u))
 	return u
 }
 
@@ -41,7 +41,7 @@ func NewUpload(
 // Parameter description (original param order unchanged, 2 new params added at the end):
 //
 //	req: Chunk upload request params
-//	pre: Log prefix
+//	logPrefix: Log prefix
 //	logger: Log object
 //	inMemory: NEW! true=in-memory streaming upload (read from dataReader), false=local file upload (original logic)
 //	dataReader: NEW! Data source Reader when inMemory=true (e.g., SSH/GCS Reader)
@@ -53,11 +53,11 @@ func (u *Upload) UploadFile(
 	rateLimiter *rate.Limiter,
 	reader io.ReadCloser,
 	inMemory bool, // New: in-memory mode switch
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) error {
 
-	logger.Info("UploadFileChunk", slog.String("pre", pre), slog.Bool("inMemory", inMemory))
+	logger.Info("UploadFileChunk", slog.String("pre", logPrefix), slog.Bool("inMemory", inMemory))
 
 	finalFileName := objectName // 最终合并后的文件名（对应 X-File-Name）
 	chunkName := objectName     // 当前分片名称（对应 X-Chunk-Name）
@@ -67,7 +67,7 @@ func (u *Upload) UploadFile(
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled before start: %w", ctx.Err())
-		logger.Error("UploadToGCSbyClient canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("UploadToGCSbyClient canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	default:
 	}
@@ -82,7 +82,7 @@ func (u *Upload) UploadFile(
 			return fmt.Errorf("dataReader cannot be nil in in-memory mode")
 		}
 		fileReader = dataReader
-		logger.Info("Upload chunk using in-memory streaming", slog.String("pre", pre), slog.String("ChunkName", chunkName))
+		logger.Info("Upload chunk using in-memory streaming", slog.String("pre", logPrefix), slog.String("ChunkName", chunkName))
 	} else {
 		// Local file mode: preserve original logic completely
 		// 2.1 Build full chunk file path (handle Linux path separator)
@@ -117,7 +117,7 @@ func (u *Upload) UploadFile(
 		defer file.Close() // Close file in local mode
 		fileReader = file
 
-		logger.Info("Upload chunk using local file", slog.String("pre", pre), slog.String("chunkFilePath", chunkFilePath))
+		logger.Info("Upload chunk using local file", slog.String("pre", logPrefix), slog.String("chunkFilePath", chunkFilePath))
 	}
 
 	// 3. Build multipart/form-data request body (support both modes)

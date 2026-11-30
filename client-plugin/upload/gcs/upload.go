@@ -2,7 +2,7 @@ package gcs
 
 import (
 	cfg "client-plugin/config"
-	limitrate "client-plugin/limit-rate"
+	"client-plugin/ratelimit"
 	"client-plugin/util"
 	"context"
 	"fmt"
@@ -31,7 +31,7 @@ type Upload struct {
 func NewUpload(
 	localBaseDir, bucketName, token string,
 	credFile string,
-	pre string, // Log prefix
+	logPrefix string, // Log prefix
 	logger *slog.Logger,
 ) *Upload {
 	u := &Upload{
@@ -41,7 +41,7 @@ func NewUpload(
 		credFile:     credFile,
 	}
 	// Same log printing logic as NewDownload
-	logger.Info("NewUpload", slog.String("pre", pre), slog.Any("Upload", *u))
+	logger.Info("NewUpload", slog.String("pre", logPrefix), slog.Any("Upload", *u))
 	return u
 }
 
@@ -53,22 +53,22 @@ func (u *Upload) UploadFile(
 	rateLimiter *rate.Limiter,
 	reader io.ReadCloser,
 	inMemory bool,
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) error {
 
-	logger.Info("UploadToGCSbyProxy start", slog.String("pre", pre))
+	logger.Info("UploadToGCSbyProxy start", slog.String("pre", logPrefix))
 
 	if len(hops) == 0 {
 		err := fmt.Errorf("hops is empty")
-		logger.Error("invalid hops", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("invalid hops", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled before start: %w", ctx.Err())
-		logger.Error("UploadToGCSbyProxy canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("UploadToGCSbyProxy canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	default:
 	}
@@ -90,40 +90,40 @@ func (u *Upload) UploadFile(
 		localFilePath = filepath.Clean(localFilePath) // Normalize path (prevent multiple slashes)
 
 		logger.Info("prepare to read local file",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("localFilePath", localFilePath))
 
 		f, err := os.Open(localFilePath)
 		if err != nil {
 			logger.Error("failed to open local file",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("localFilePath", localFilePath),
 				slog.Any("err", err))
 			return fmt.Errorf("failed to open local file: %w", err)
 		}
 		proxyReader = f // 替换为本地文件Reader
 		logger.Info("local file opened successfully",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("localFilePath", localFilePath))
 	} else {
 		// Mode 2: inMemory=true -> use externally provided memory Reader
 		if proxyReader == nil {
 			err := fmt.Errorf("inMemory=true but reader is nil")
-			logger.Error("invalid reader", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("invalid reader", slog.String("pre", logPrefix), slog.Any("err", err))
 			return err
 		}
-		logger.Info("use in-memory reader for upload", slog.String("pre", pre))
+		logger.Info("use in-memory reader for upload", slog.String("pre", logPrefix))
 	}
 
 	// ---------------------- 3. Rate limit wrap Reader ----------------------
-	rateLimitedBody := limitrate.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
-	logger.Info("rate limiter applied to reader", slog.String("pre", pre))
+	rateLimitedBody := ratelimit.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
+	logger.Info("rate limiter applied to reader", slog.String("pre", logPrefix))
 
 	// ---------------------- 4. Parse hops and construct URL ----------------------
 	hopList := strings.Split(hops, ",")
 	if len(hopList) == 0 {
 		err := fmt.Errorf("invalid X-Hops: %s (split empty)", hops)
-		logger.Error("parse hops failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("parse hops failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 
@@ -140,16 +140,16 @@ func (u *Upload) UploadFile(
 		objectName,
 	)
 	logger.Info("construct upload URL",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("url", url),
 		slog.String("firstHop", firstHop))
 
 	// ---------------------- 5. Generate GCP Access Token ----------------------
-	//logger.Info("start to generate GCP access token", slog.String("pre", pre))
+	//logger.Info("start to generate GCP access token", slog.String("pre", logPrefix))
 	//jsonBytes, err := os.ReadFile(u.credFile)
 	//if err != nil {
 	//	logger.Error("read cred file failed",
-	//		slog.String("pre", pre),
+	//		slog.String("pre", logPrefix),
 	//		slog.String("credFile", u.credFile),
 	//		slog.Any("err", err))
 	//	return fmt.Errorf("read cred file: %w", err)
@@ -158,7 +158,7 @@ func (u *Upload) UploadFile(
 	//reds, err := google.CredentialsFromJSON(ctx, jsonBytes, gcpScopes)
 	//if err != nil {
 	//	logger.Error("Parse GCP credentials failed",
-	//		slog.String("pre", pre),
+	//		slog.String("pre", logPrefix),
 	//		slog.Any("err", err))
 	//	return fmt.Errorf("parse credentials: %w", err)
 	//}
@@ -166,21 +166,21 @@ func (u *Upload) UploadFile(
 	//token, err := reds.TokenSource.Token()
 	//if err != nil {
 	//	logger.Error("Get GCP token failed",
-	//		slog.String("pre", pre),
+	//		slog.String("pre", logPrefix),
 	//		slog.Any("err", err))
 	//	return fmt.Errorf("get token: %w", err)
 	//}
-	//logger.Info("GCP access token generated successfully", slog.String("pre", pre))
+	//logger.Info("GCP access token generated successfully", slog.String("pre", logPrefix))
 
 	var token string
-	if len(u.token) >= 0 {
+	if len(u.token) > 0 {
 		token = u.token
 	} else {
 		var err error
-		token, err = util.GetGCPShortToken(ctx, u.credFile, pre, logger)
+		token, err = util.GetGCPShortToken(ctx, u.credFile, logPrefix, logger)
 		if err != nil {
 			logger.Error("Get GCP token failed",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.Any("err", err))
 			return fmt.Errorf("get token: %w", err)
 		}
@@ -190,7 +190,7 @@ func (u *Upload) UploadFile(
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, rateLimitedBody)
 	if err != nil {
 		logger.Error("Create HTTP request failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.Any("err", err))
 		return fmt.Errorf("new request: %w", err)
 	}
@@ -200,19 +200,19 @@ func (u *Upload) UploadFile(
 	req.Header.Set(util.HeaderXHops, hops)
 	req.Header.Set(util.HeaderXChunkIndex, "1")
 	req.Header.Set(util.HeaderXRateLimitEnable, "true")
-	req.Header.Set(util.HeaderDestType, util.GCSCLoud)
-	logger.Info("HTTP request headers set", slog.String("pre", pre))
+	req.Header.Set(util.HeaderDestType, util.GCSCloud)
+	logger.Info("HTTP request headers set", slog.String("pre", logPrefix))
 
 	client := &http.Client{Timeout: 1 * time.Minute}
 	logger.Info("Send HTTP request to proxy",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("url", url),
 		slog.String("timeout", "5m"))
 
 	resp, err := client.Do(req)
 	if err != nil {
 		logger.Error("HTTP request failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("url", url),
 			slog.Any("err", err))
 		return fmt.Errorf("http do: %w", err)
@@ -225,19 +225,19 @@ func (u *Upload) UploadFile(
 		if readErr != nil {
 			respBody = []byte("failed to read response body")
 			logger.Error("Read error response failed",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.Any("err", readErr))
 		}
 		err = fmt.Errorf("upload failed: %d %s", resp.StatusCode, string(respBody))
 		logger.Error("Upload to GCS by proxy failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.Int("statusCode", resp.StatusCode),
 			slog.String("response", string(respBody)))
 		return err
 	}
 
 	logger.Info("UploadToGCSbyProxy success",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("objectName", objectName),
 		slog.String("url", url))
 

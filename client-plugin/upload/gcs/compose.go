@@ -17,7 +17,7 @@ type Compose struct {
 
 func NewCompose(
 	bucket, credFile string,
-	pre string, // Log prefix (keep consistent with previous)
+	logPrefix string, // Log prefix (keep consistent with previous)
 	logger *slog.Logger, // Log instance (keep consistent with previous)
 ) *Compose {
 	c := &Compose{
@@ -25,7 +25,7 @@ func NewCompose(
 		credFile: credFile,
 	}
 	// Same log printing logic as other init functions
-	logger.Info("NewCompose", slog.String("pre", pre), slog.Any("Compose", *c))
+	logger.Info("NewCompose", slog.String("pre", logPrefix), slog.Any("Compose", *c))
 	return c
 }
 
@@ -33,7 +33,7 @@ func (c *Compose) ComposeFile(
 	ctx context.Context,
 	objectName string,
 	parts []string,
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) error {
 
@@ -45,7 +45,7 @@ func (c *Compose) ComposeFile(
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled: %w", ctx.Err())
-		logger.Error("GCP ComposeTree canceled before connect", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("GCP ComposeTree canceled before connect", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	default:
 	}
@@ -56,12 +56,12 @@ func (c *Compose) ComposeFile(
 		os.Setenv("GOOGLE_APPLICATION_CREDENTIALS", credFile)
 
 		// Create GCS client
-		ctx_, cancel := context.WithTimeout(ctx, 1*time.Minute)
+		clientCtx, cancel := context.WithTimeout(ctx, 1*time.Minute)
 		defer cancel()
 
-		client, err := storage.NewClient(ctx_)
+		client, err := storage.NewClient(clientCtx)
 		if err != nil {
-			logger.Error("create GCS client failed", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("create GCS client failed", slog.String("pre", logPrefix), slog.Any("err", err))
 			return fmt.Errorf("new storage client failed: %w", err)
 		}
 		defer client.Close()
@@ -72,46 +72,46 @@ func (c *Compose) ComposeFile(
 		// 1.1 Single file same name: No operation needed, return directly
 		if partName == objectName {
 			logger.Info("single file name matches final name, skip compose",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("object", objectName))
 			return nil
 		}
 
 		// 1.2 Single file different name: Copy + delete source after success (with fault tolerance)
 		logger.Info("start copy single file to final location",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("from", partName),
 			slog.String("to", objectName))
 
 		// 执行复制操作
-		_, err = bkt.Object(objectName).CopierFrom(bkt.Object(partName)).Run(ctx_)
+		_, err = bkt.Object(objectName).CopierFrom(bkt.Object(partName)).Run(clientCtx)
 		if err != nil {
 			logger.Error("copy single file failed",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("from", partName),
 				slog.String("to", objectName),
 				slog.Any("err", err))
 			return fmt.Errorf("copy single file failed: %w", err)
 		}
 		logger.Info("copy single file success",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("from", partName),
 			slog.String("to", objectName))
 
 		// Delete source file after copy success (fault tolerance: delete failure only warns, doesn't interrupt)
-		if delErr := bkt.Object(partName).Delete(ctx_); delErr != nil {
+		if delErr := bkt.Object(partName).Delete(clientCtx); delErr != nil {
 			logger.Warn("delete single source file failed (copy success)",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("partName", partName),
 				slog.Any("err", delErr))
 		} else {
 			logger.Info("delete single source file success",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("partName", partName))
 		}
 
 		logger.Info("single file process completed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("finalObject", objectName))
 		return nil
 	}
@@ -119,11 +119,11 @@ func (c *Compose) ComposeFile(
 	// 2. Multi-file scenario: Original tree compose logic (preserved)
 	os.Setenv("GOOGLE_APPLICATION_CREDENTIALS", credFile)
 	// Create GCS client
-	//ctx_, cancel := context.WithTimeout(ctx, 1*time.Minute)
+	//clientCtx, cancel := context.WithTimeout(ctx, 1*time.Minute)
 	//defer cancel()
 	client, err := storage.NewClient(ctx)
 	if err != nil {
-		logger.Error("create GCS client failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("create GCS client failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return fmt.Errorf("new storage client failed: %w", err)
 	}
 	defer client.Close()
@@ -154,7 +154,7 @@ func (c *Compose) ComposeFile(
 			// Execute compose operation
 			if _, err = bkt.Object(tmpObjectName).ComposerFrom(objs...).Run(ctx); err != nil {
 				logger.Error("compose temp object failed",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("tmpObjectName", tmpObjectName),
 					slog.Int("level", level),
 					slog.Any("group", group),
@@ -165,7 +165,7 @@ func (c *Compose) ComposeFile(
 			next = append(next, tmpObjectName)
 			tempObjects = append(tempObjects, tmpObjectName)
 			logger.Info("compose temp object success",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("name", tmpObjectName),
 				slog.Int("level", level),
 				slog.Any("from", group))
@@ -177,7 +177,7 @@ func (c *Compose) ComposeFile(
 
 	// 3. Multi-file compose final step: temp file -> final file
 	if err = finalizeObject(ctx, bkt, current[0], objectName); err != nil {
-		logger.Error("finalize object failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("finalize object failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return fmt.Errorf("finalize object failed: %w", err)
 	}
 
@@ -187,7 +187,7 @@ func (c *Compose) ComposeFile(
 		if tmp != current[0] {
 			if delErr := bkt.Object(tmp).Delete(ctx); delErr != nil {
 				logger.Warn("delete temp object failed",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("tmp", tmp),
 					slog.Any("err", delErr))
 			}
@@ -198,14 +198,14 @@ func (c *Compose) ComposeFile(
 	for _, p := range parts {
 		if delErr := bkt.Object(p).Delete(ctx); delErr != nil {
 			logger.Warn("delete part object failed",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("part", p),
 				slog.Any("err", delErr))
 		}
 	}
 
 	logger.Info("multi file compose success",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("finalObject", objectName))
 	return nil
 }

@@ -20,7 +20,7 @@ type Compose struct {
 func NewCompose(
 	serverURL string,
 	deleteChunks bool,
-	pre string, // Log prefix (keep consistent with previous)
+	logPrefix string, // Log prefix (keep consistent with previous)
 	logger *slog.Logger, // Log instance (keep consistent with previous)
 ) *Compose {
 	c := &Compose{
@@ -28,7 +28,7 @@ func NewCompose(
 		deleteChunks: deleteChunks,
 	}
 	// Same log printing logic as other init functions
-	logger.Info("NewCompose", slog.String("pre", pre), slog.Any("Compose", *c))
+	logger.Info("NewCompose", slog.String("pre", logPrefix), slog.Any("Compose", *c))
 	return c
 }
 
@@ -42,18 +42,18 @@ func NewCompose(
 func (c *Compose) ComposeFile(ctx context.Context,
 	objectName string,
 	parts []string,
-	pre string, logger *slog.Logger) error {
+	logPrefix string, logger *slog.Logger) error {
 
 	finalFileName := objectName
 	chunkNames := parts
 
-	logger.Info("ChunkMergeClient", slog.String("pre", pre),
+	logger.Info("ChunkMergeClient", slog.String("pre", logPrefix),
 		slog.String("finalFileName", finalFileName), slog.Any("chunkNames", chunkNames))
 
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled: %w", ctx.Err())
-		logger.Error("ChunkMergeClient canceled before connect", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("ChunkMergeClient canceled before connect", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	default:
 	}
@@ -95,9 +95,13 @@ func (c *Compose) ComposeFile(ctx context.Context,
 		return fmt.Errorf("failed to read response: %v", err)
 	}
 
-	logger.Info("ChunkMergeClient", slog.String("pre", pre),
+	logger.Info("ChunkMergeClient", slog.String("pre", logPrefix),
 		"respBody", string(respBody), "StatusCode", resp.StatusCode)
 
-	// Return raw response content, HTTP status code
+	// Validate response status: a non-2xx merge must not be reported as success.
+	if resp.StatusCode >= 300 {
+		return fmt.Errorf("merge failed: %d %s", resp.StatusCode, string(respBody))
+	}
+
 	return nil
 }

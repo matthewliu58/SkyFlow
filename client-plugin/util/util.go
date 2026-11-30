@@ -144,24 +144,24 @@ func extractPartNumber(s string) int {
 	return num
 }
 
-func DeleteFilesInDir(dir string, fileNames []string, pre string, logger *slog.Logger) error {
+func DeleteFilesInDir(dir string, fileNames []string, logPrefix string, logger *slog.Logger) error {
 	// 1. Basic parameter validation
 	if dir == "" {
 		err := errors.New("directory path cannot be empty")
 		logger.Error("DeleteFilesInDir, invalid param",
-			slog.String("pre", pre), slog.Any("err", err))
+			slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 
 	if len(fileNames) == 0 {
 		err := errors.New("file name array cannot be empty")
 		logger.Error("DeleteFilesInDir, invalid param",
-			slog.String("pre", pre), slog.Any("err", err))
+			slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 	//if logger == nil {
 	//	err := errors.New("logger instance cannot be empty")
-	//	fmt.Printf("error [%s]: %v\n", pre, err) // fallback log
+	//	fmt.Printf("error [%s]: %v\n", logPrefix, err) // fallback log
 	//	return err
 	//}
 
@@ -171,18 +171,18 @@ func DeleteFilesInDir(dir string, fileNames []string, pre string, logger *slog.L
 		if os.IsNotExist(err) {
 			err = fmt.Errorf("directory does not exist: %s", dir)
 			logger.Error("DeleteFilesInDir, dir check failed",
-				slog.String("pre", pre), slog.Any("err", err))
+				slog.String("pre", logPrefix), slog.Any("err", err))
 			return err
 		}
 		err = fmt.Errorf("failed to get directory info: %w", err)
 		logger.Error("DeleteFilesInDir, dir stat failed",
-			slog.String("pre", pre), slog.Any("err", err))
+			slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 	if !dirInfo.IsDir() {
 		err = fmt.Errorf("specified path is not a directory: %s", dir)
 		logger.Error("DeleteFilesInDir, not a directory",
-			slog.String("pre", pre), slog.Any("err", err))
+			slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 
@@ -191,7 +191,7 @@ func DeleteFilesInDir(dir string, fileNames []string, pre string, logger *slog.L
 	for _, fileName := range fileNames {
 		// Skip empty file names
 		if strings.TrimSpace(fileName) == "" {
-			logger.Warn("DeleteFilesInDir, skip empty filename", slog.String("pre", pre))
+			logger.Warn("DeleteFilesInDir, skip empty filename", slog.String("pre", logPrefix))
 			continue
 		}
 
@@ -205,14 +205,14 @@ func DeleteFilesInDir(dir string, fileNames []string, pre string, logger *slog.L
 			failedMsg := fmt.Sprintf("%s: %v", filePath, err)
 			failedFiles = append(failedFiles, failedMsg)
 			logger.Warn("DeleteFilesInDir, delete file failed",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("filePath", filePath),
 				slog.Any("err", err))
 			continue
 		}
 
 		logger.Info("DeleteFilesInDir, delete file success",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("filePath", filePath))
 	}
 
@@ -220,12 +220,12 @@ func DeleteFilesInDir(dir string, fileNames []string, pre string, logger *slog.L
 	if len(failedFiles) > 0 {
 		err = fmt.Errorf("some files failed to delete: %s", strings.Join(failedFiles, "; "))
 		logger.Error("DeleteFilesInDir partial delete failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.Any("err", err))
 		return err
 	}
 
-	logger.Info("DeleteFilesInDir, all files deleted success", slog.String("pre", pre))
+	logger.Info("DeleteFilesInDir, all files deleted success", slog.String("pre", logPrefix))
 	return nil
 }
 
@@ -278,12 +278,12 @@ func GetPublicIP() (string, error) {
 	return strings.TrimSpace(string(buf[:n])), nil
 }
 
-//func GetGCPShortToken_(ctx context.Context, credFile, pre string, logger *slog.Logger) (string, error) {
+//func GetGCPShortToken_(ctx context.Context, credFile, logPrefix string, logger *slog.Logger) (string, error) {
 //
 //	jsonBytes, err := os.ReadFile(credFile)
 //	if err != nil {
 //		logger.Error("read cred file failed",
-//			slog.String("pre", pre),
+//			slog.String("pre", logPrefix),
 //			slog.String("credFile", credFile),
 //			slog.Any("err", err))
 //		return "", fmt.Errorf("read cred file: %w", err)
@@ -293,7 +293,7 @@ func GetPublicIP() (string, error) {
 //		"https://www.googleapis.com/auth/devstorage.full_control")
 //	if err != nil {
 //		logger.Error("Parse GCP credentials failed",
-//			slog.String("pre", pre),
+//			slog.String("pre", logPrefix),
 //			slog.Any("err", err))
 //		return "", fmt.Errorf("parse credentials: %w", err)
 //	}
@@ -301,7 +301,7 @@ func GetPublicIP() (string, error) {
 //	token, err := reds.TokenSource.Token()
 //	if err != nil {
 //		logger.Error("Get GCP token failed",
-//			slog.String("pre", pre),
+//			slog.String("pre", logPrefix),
 //			slog.Any("err", err))
 //		return "", fmt.Errorf("get token: %w", err)
 //	}
@@ -309,11 +309,11 @@ func GetPublicIP() (string, error) {
 //	return token.AccessToken, nil
 //}
 
-func GetGCPShortToken(ctx context.Context, credFile, pre string, logger *slog.Logger) (string, error) {
+func GetGCPShortToken(ctx context.Context, credFile, logPrefix string, logger *slog.Logger) (string, error) {
 	jsonBytes, err := os.ReadFile(credFile)
 	if err != nil {
 		logger.Error("read cred file failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("credFile", credFile),
 			slog.Any("err", err))
 		return "", fmt.Errorf("read cred file: %w", err)
@@ -322,7 +322,7 @@ func GetGCPShortToken(ctx context.Context, credFile, pre string, logger *slog.Lo
 	// 1. Parse JWT config first
 	cfg, err := google.JWTConfigFromJSON(jsonBytes, "https://www.googleapis.com/auth/devstorage.full_control")
 	if err != nil {
-		logger.Error("parse JWT config failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("parse JWT config failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return "", fmt.Errorf("jwt config: %w", err)
 	}
 
@@ -331,7 +331,7 @@ func GetGCPShortToken(ctx context.Context, credFile, pre string, logger *slog.Lo
 	// 2. Get token
 	token, err := cfg.TokenSource(ctx).Token()
 	if err != nil {
-		logger.Error("get GCP token failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("get GCP token failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return "", fmt.Errorf("get token: %w", err)
 	}
 

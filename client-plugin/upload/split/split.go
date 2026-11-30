@@ -20,7 +20,7 @@ type ChunkState struct {
 }
 
 func SplitFilebyRange(size int64, start, length int64, fileName, newFileName string, noSplit bool, chunks *util.SafeMap,
-	pre string, logger *slog.Logger) (int64, error) {
+	logPrefix string, logger *slog.Logger) (int64, error) {
 
 	// -------------------------- 1. Core logic: handle length ≤ 0 for full-range split --------------------------
 	var (
@@ -32,7 +32,7 @@ func SplitFilebyRange(size int64, start, length int64, fileName, newFileName str
 	if length <= 0 {
 		rangeStart = start
 		rangeEnd = size // End position = total file size (right-open)
-		//logger.Info("detected length ≤ 0, executing full-range split", slog.String("pre", pre),
+		//logger.Info("detected length ≤ 0, executing full-range split", slog.String("pre", logPrefix),
 		//	"start", rangeStart, "end", rangeEnd, "total_file_size", size)
 	} else {
 		// Case 2: length > 0 → specified range split
@@ -49,7 +49,7 @@ func SplitFilebyRange(size int64, start, length int64, fileName, newFileName str
 	}
 	// Adjust end position (avoid exceeding total file size)
 	if rangeEnd > size {
-		logger.Warn("chunk range exceeds total file size, auto-truncated", slog.String("pre", pre),
+		logger.Warn("chunk range exceeds total file size, auto-truncated", slog.String("pre", logPrefix),
 			"requested_end", rangeEnd, "file_total_size", size)
 		rangeEnd = size
 	}
@@ -81,7 +81,7 @@ func SplitFilebyRange(size int64, start, length int64, fileName, newFileName str
 		})
 
 		// Log output
-		logger.Info("SplitFile (no-split mode)", slog.String("pre", pre),
+		logger.Info("SplitFile (no-split mode)", slog.String("pre", logPrefix),
 			"partName", partName,
 			"global_start", rangeStart,
 			"global_end", rangeEnd,
@@ -90,7 +90,7 @@ func SplitFilebyRange(size int64, start, length int64, fileName, newFileName str
 			"range_end", rangeEnd,
 			"total_file_size", size)
 
-		logger.Info("split completed (no-split mode)", slog.String("pre", pre),
+		logger.Info("split completed (no-split mode)", slog.String("pre", logPrefix),
 			"total_chunks", 1,
 			"range_start", rangeStart,
 			"range_end", rangeEnd,
@@ -125,7 +125,7 @@ func SplitFilebyRange(size int64, start, length int64, fileName, newFileName str
 		})
 
 		// Log output
-		logger.Info("SplitFile", slog.String("pre", pre),
+		logger.Info("SplitFile", slog.String("pre", logPrefix),
 			"partName", partName,
 			"global_start", offset,
 			"global_end", offset+partSize,
@@ -138,7 +138,7 @@ func SplitFilebyRange(size int64, start, length int64, fileName, newFileName str
 		index++
 	}
 
-	logger.Info("split completed", slog.String("pre", pre),
+	logger.Info("split completed", slog.String("pre", logPrefix),
 		"total_chunks", index,
 		"range_start", rangeStart,
 		"range_end", rangeEnd,

@@ -10,23 +10,23 @@ import (
 	"golang.org/x/time/rate"
 )
 
-func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
-	rateLimiter *rate.Limiter, inMemory bool, pre string, logger *slog.Logger) error {
+func DirectUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops string,
+	rateLimiter *rate.Limiter, inMemory bool, logPrefix string, logger *slog.Logger) error {
 
 	// Optimization: only print index, avoid large task serialization
-	logger.Info("UploadDirectImp", slog.String("pre", pre), slog.String("index", task.Index))
+	logger.Info("UploadDirectUpload", slog.String("pre", logPrefix), slog.String("index", task.Index))
 
 	// First get the basic info of current chunk (avoid null pointer)
 	chunkVal, ok := task.Chunks.Get(task.Index)
 	if !ok {
 		err := fmt.Errorf("chunk index %s not found in Chunks map", task.Index) // Fix: Index is string, not int
-		logger.Error("get chunk failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("get chunk failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 	chunk, ok := chunkVal.(*split.ChunkState)
 	if !ok {
 		err := fmt.Errorf("chunk index %s type is not *split.ChunkState", task.Index)
-		logger.Error("chunk type assert failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("chunk type assert failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 
@@ -36,7 +36,7 @@ func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 		c.LastSend = startTime
 		c.Acked = int(ChunkStatusTransferring)
 	})
-	logger.Info("set chunk initial state", slog.String("pre", pre),
+	logger.Info("set chunk initial state", slog.String("pre", logPrefix),
 		slog.String("index", task.Index), slog.Int("acked", int(ChunkStatusTransferring)))
 
 	// Define defer function: set Acked to failure on error (fallback)
@@ -48,7 +48,7 @@ func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 				c.LastSend = startTime
 				c.Acked = int(ChunkStatusTransferFailed)
 			})
-			logger.Error("chunk transfer failed, marked as failed", slog.String("pre", pre),
+			logger.Error("chunk transfer failed, marked as failed", slog.String("pre", logPrefix),
 				slog.String("index", task.Index), slog.Any("err", finalErr))
 		}
 	}()
@@ -59,7 +59,7 @@ func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	select {
 	case <-ctx.Done():
 		finalErr = fmt.Errorf("ctx canceled before get reader: %w", ctx.Err())
-		logger.Error("UploadDirectImp canceled", slog.String("pre", pre),
+		logger.Error("UploadDirectUpload canceled", slog.String("pre", logPrefix),
 			slog.String("index", task.Index), slog.Any("err", finalErr))
 		return finalErr
 	default:
@@ -68,7 +68,7 @@ func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	upload := task.Upload
 	start := chunk.Offset
 	length := chunk.Size
-	reader, err := GetTransferReader(ctx, fo, upload, start, length, task.ObjectName, inMemory, pre, logger)
+	reader, err := GetTransferReader(ctx, fileOps, upload, start, length, task.ObjectName, inMemory, logPrefix, logger)
 	if err != nil {
 		finalErr = err
 		return finalErr
@@ -79,30 +79,31 @@ func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 		}
 	}()
 
-	logger.Info("download object success_Time", slog.String("pre", pre),
+	logger.Info("download object success_Time", slog.String("pre", logPrefix),
 		slog.String("objectName", task.ObjectName), slog.Time("time", time.Now()))
 
 	// Upload to target
 	select {
 	case <-ctx.Done():
 		finalErr = fmt.Errorf("ctx canceled before upload: %w", ctx.Err())
-		logger.Error("UploadDirectImp canceled", slog.String("pre", pre),
+		logger.Error("UploadDirectUpload canceled", slog.String("pre", logPrefix),
 			slog.String("index", task.Index), slog.Any("err", finalErr))
 		return finalErr
 	default:
 	}
 
-	if fo.UploadFile == nil {
-		logger.Error("UploadFile is nil", slog.String("pre", pre))
+	if fileOps.UploadFile == nil {
+		logger.Error("UploadFile is nil", slog.String("pre", logPrefix))
 		return fmt.Errorf("%w: UploadFile is nil", ErrInterfaceNotImplemented)
 	}
-	err = fo.UploadFile.UploadFile(ctx, task.ObjectName, length, hops, rateLimiter, reader, inMemory, pre, logger)
+	err = fileOps.UploadFile.UploadFile(ctx, task.ObjectName, length, hops, rateLimiter, reader, inMemory, logPrefix, logger)
 	if err != nil {
-		logger.Error("UploadFile failed", slog.String("pre", pre),
+		finalErr = err // Let the deferred fallback mark the chunk as failed
+		logger.Error("UploadFile failed", slog.String("pre", logPrefix),
 			slog.String("index", task.Index), slog.Any("err", err))
 		return err
 	} else {
-		logger.Info("UploadFile success_Time", slog.String("pre", pre),
+		logger.Info("UploadFile success_Time", slog.String("pre", logPrefix),
 			slog.String("index", task.Index))
 	}
 
@@ -110,7 +111,7 @@ func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 	select {
 	case <-ctx.Done():
 		finalErr = fmt.Errorf("ctx canceled before update success state: %w", ctx.Err())
-		logger.Error("UploadDirectImp canceled", slog.String("pre", pre),
+		logger.Error("UploadDirectUpload canceled", slog.String("pre", logPrefix),
 			slog.String("index", task.Index), slog.Any("err", finalErr))
 		return finalErr
 	default:
@@ -120,9 +121,9 @@ func DirectImp(fo base.FileOperateInterfaces, task ChunkTask, hops string,
 		c.LastSend = startTime
 		c.Acked = int(ChunkStatusCompleted)
 	})
-	logger.Info("chunk transfer success, marked as completed", slog.String("pre", pre),
+	logger.Info("chunk transfer success, marked as completed", slog.String("pre", logPrefix),
 		slog.String("index", task.Index))
 
-	logger.Info("UploadDirectImp success", slog.String("pre", pre), slog.String("index", task.Index))
+	logger.Info("UploadDirectUpload success", slog.String("pre", logPrefix), slog.String("index", task.Index))
 	return nil
 }

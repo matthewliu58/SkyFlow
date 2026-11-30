@@ -1,7 +1,7 @@
 package s3
 
 import (
-	limitrate "client-plugin/limit-rate"
+	"client-plugin/ratelimit"
 	"client-plugin/util"
 	"context"
 	"crypto/hmac"
@@ -36,7 +36,7 @@ type Upload struct {
 func NewUpload(
 	localBaseDir, bucketName, region, accessKey, secretKey, endpoint string,
 	usePathStyle bool,
-	pre string, // Log prefix
+	logPrefix string, // Log prefix
 	logger *slog.Logger,
 ) *Upload {
 	u := &Upload{
@@ -49,7 +49,7 @@ func NewUpload(
 		usePathStyle: usePathStyle,
 	}
 	// Same logging logic as GCP
-	logger.Info("NewUpload", slog.String("pre", pre), slog.Any("Upload", *u))
+	logger.Info("NewUpload", slog.String("pre", logPrefix), slog.Any("Upload", *u))
 	return u
 }
 
@@ -61,15 +61,15 @@ func (u *Upload) UploadFile(
 	rateLimiter *rate.Limiter,
 	reader io.ReadCloser,
 	inMemory bool,
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) error {
 
-	logger.Info("UploadToS3byProxy start", slog.String("pre", pre), slog.String("hops", hops))
+	logger.Info("UploadToS3byProxy start", slog.String("pre", logPrefix), slog.String("hops", hops))
 
 	if len(hops) == 0 {
 		err := fmt.Errorf("hops is empty")
-		logger.Error("invalid hops", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("invalid hops", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 
@@ -91,19 +91,19 @@ func (u *Upload) UploadFile(
 		localFilePath = filepath.Clean(localFilePath)
 		f, err := os.Open(localFilePath)
 		if err != nil {
-			logger.Error("open file err", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("open file err", slog.String("pre", logPrefix), slog.Any("err", err))
 			return err
 		}
 		proxyReader = f
 	}
 
-	rateLimitedBody := limitrate.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
+	rateLimitedBody := ratelimit.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
 
 	hopList := strings.Split(hops, ",")
 	firstHop := hopList[0]
 
 	url := fmt.Sprintf("http://%s/%s/%s", firstHop, u.bucketName, objectName)
-	logger.Info("upload url", slog.String("pre", pre), slog.String("url", url))
+	logger.Info("upload url", slog.String("pre", logPrefix), slog.String("url", url))
 
 	now := time.Now().UTC()
 	dateStamp := now.Format("20060102")
@@ -149,7 +149,7 @@ func (u *Upload) UploadFile(
 		signedHeaders,
 		signature,
 	)
-	logger.Info("authHeader", slog.String("pre", pre), slog.String("authHeader", authHeader))
+	logger.Info("authHeader", slog.String("pre", logPrefix), slog.String("authHeader", authHeader))
 
 	// PUT method
 	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, rateLimitedBody)
@@ -163,7 +163,7 @@ func (u *Upload) UploadFile(
 	req.ContentLength = contentLength
 
 	// Proxy headers
-	req.Header.Set("X-Pre", pre)
+	req.Header.Set("X-Pre", logPrefix)
 	req.Header.Set(util.HeaderXHops, hops)
 	req.Header.Set(util.HeaderXChunkIndex, "1")
 	req.Header.Set(util.HeaderXRateLimitEnable, "true")
@@ -182,7 +182,7 @@ func (u *Upload) UploadFile(
 		return fmt.Errorf("upload fail %d: %s", resp.StatusCode, string(body))
 	}
 
-	logger.Info("upload success", slog.String("pre", pre), slog.String("object", objectName))
+	logger.Info("upload success", slog.String("pre", logPrefix), slog.String("object", objectName))
 	return nil
 }
 

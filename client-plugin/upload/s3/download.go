@@ -33,7 +33,7 @@ type Download struct {
 func NewDownload(
 	localBaseDir, bucketName, region, accessKey, secretKey, endpoint string,
 	usePathStyle bool,
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) *Download {
 	d := &Download{
@@ -45,7 +45,7 @@ func NewDownload(
 		endpoint:     endpoint,
 		usePathStyle: usePathStyle,
 	}
-	logger.Info("NewDownload", slog.String("pre", pre), slog.Any("Download", *d))
+	logger.Info("NewDownload", slog.String("pre", logPrefix), slog.Any("Download", *d))
 	return d
 }
 
@@ -58,7 +58,7 @@ func (d *Download) DownloadFile(
 	length int64, // Chunk length (<=0 means full download)
 	bs string, // Compatible with GCP parameter (reserved)
 	inMemory bool, // true=memory mode, false=disk mode
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) (io.ReadCloser, error) { // Returns io.ReadCloser (compatible with both modes)
 	objectName := filename
@@ -67,7 +67,7 @@ func (d *Download) DownloadFile(
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("download canceled before start: %w", ctx.Err())
-		logger.Error("DownloadFromS3 canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("DownloadFromS3 canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return nil, err
 	default:
 	}
@@ -76,12 +76,12 @@ func (d *Download) DownloadFile(
 	if inMemory {
 		if length <= 0 {
 			logger.Info("Reading full file from S3 (in-memory mode, no disk write)",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("bucketName", d.bucketName),
 				slog.String("objectName", objectName))
 		} else {
 			logger.Info("Reading file range from S3 (in-memory mode, no disk write)",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("bucketName", d.bucketName),
 				slog.String("objectName", objectName),
 				slog.Int64("start_byte", start),
@@ -90,13 +90,13 @@ func (d *Download) DownloadFile(
 	} else {
 		if length <= 0 {
 			logger.Info("Downloading full file from S3 (disk mode)",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("bucketName", d.bucketName),
 				slog.String("objectName", objectName),
 				slog.String("LocalBaseDir", d.localBaseDir))
 		} else {
 			logger.Info("Downloading file range from S3 (disk mode)",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("bucketName", d.bucketName),
 				slog.String("objectName", objectName),
 				slog.String("newFileName", newFilename),
@@ -130,7 +130,7 @@ func (d *Download) DownloadFile(
 		var apiErr smithy.APIError
 		if errors.As(err, &apiErr) {
 			logger.Error("S3 GetObject API error",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("code", apiErr.ErrorCode()),
 				slog.String("message", apiErr.ErrorMessage()))
 		}
@@ -176,12 +176,12 @@ func (d *Download) DownloadFile(
 	// Log result
 	if length <= 0 {
 		logger.Info("Full file download success (disk mode)",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("objectName", objectName),
 			slog.String("localFilePath", localFilePath))
 	} else {
 		logger.Info("File range download success (disk mode)",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("objectName", objectName),
 			slog.String("localFilePath", localFilePath),
 			slog.Int64("start_byte", start),

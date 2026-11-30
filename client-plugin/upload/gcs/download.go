@@ -19,14 +19,14 @@ type Download struct {
 }
 
 func NewDownload(
-	localBaseDir, bucketName, credFile string, pre string, logger *slog.Logger,
+	localBaseDir, bucketName, credFile string, logPrefix string, logger *slog.Logger,
 ) *Download {
 	d := &Download{
 		localBaseDir: localBaseDir,
 		bucketName:   bucketName,
 		credFile:     credFile,
 	}
-	logger.Info("NewDownload", slog.String("pre", pre), slog.Any("Download", *d))
+	logger.Info("NewDownload", slog.String("pre", logPrefix), slog.Any("Download", *d))
 	return d
 }
 
@@ -38,7 +38,7 @@ func (d *Download) DownloadFile(
 	length int64,
 	bs string,
 	inMemory bool, // New: true=return Reader without disk write, false=write to disk
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) (io.ReadCloser, error) { // Return io.ReadCloser (supports both modes)
 
@@ -47,7 +47,7 @@ func (d *Download) DownloadFile(
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled before start: %w", ctx.Err())
-		logger.Error("DownloadFromGCSbyClient canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("DownloadFromGCSbyClient canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return nil, err
 	default:
 	}
@@ -56,12 +56,12 @@ func (d *Download) DownloadFile(
 	if inMemory {
 		if length <= 0 {
 			logger.Info("Reading full file from GCS (in-memory mode, no disk write)",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("bucketName", d.bucketName),
 				slog.String("objectName", objectName))
 		} else {
 			logger.Info("Reading file range from GCS (in-memory mode, no disk write)",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("bucketName", d.bucketName),
 				slog.String("objectName", objectName),
 				slog.Int64("start_byte", start),
@@ -70,13 +70,13 @@ func (d *Download) DownloadFile(
 	} else {
 		if length <= 0 {
 			logger.Info("Downloading full file from GCS (disk mode)",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("bucketName", d.bucketName),
 				slog.String("objectName", objectName),
 				slog.String("LocalBaseDir", d.localBaseDir))
 		} else {
 			logger.Info("Downloading file range from GCS (disk mode)",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("bucketName", d.bucketName),
 				slog.String("objectName", objectName),
 				slog.String("newFileName", newFilename),
@@ -92,7 +92,7 @@ func (d *Download) DownloadFile(
 	// Create GCS client
 
 	// Create context with timeout
-	//ctx_, cancel := context.WithTimeout(ctx, 1*time.Minute)
+	//clientCtx, cancel := context.WithTimeout(ctx, 1*time.Minute)
 	//defer cancel()
 
 	client, err := storage.NewClient(ctx)
@@ -159,12 +159,12 @@ func (d *Download) DownloadFile(
 	// Log result
 	if length <= 0 {
 		logger.Info("Full file download success (disk mode)",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("objectName", objectName),
 			slog.String("localFilePath", localFilePath))
 	} else {
 		logger.Info("File range download success (disk mode)",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("objectName", objectName),
 			slog.String("localFilePath", localFilePath),
 			slog.Int64("start_byte", start),

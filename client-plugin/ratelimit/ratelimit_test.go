@@ -1,4 +1,4 @@
-package limit_rate
+package ratelimit
 
 import (
 	"bytes"

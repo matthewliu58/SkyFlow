@@ -31,7 +31,7 @@ type Compose struct {
 func NewCompose(
 	bucket, region, accessKey, secretKey, endpoint string,
 	usePathStyle bool,
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) *Compose {
 	c := &Compose{
@@ -42,22 +42,28 @@ func NewCompose(
 		endpoint:     endpoint,
 		usePathStyle: usePathStyle,
 	}
-	logger.Info("NewCompose", slog.String("pre", pre), slog.Any("Compose", *c))
+	logger.Info("NewCompose", slog.String("pre", logPrefix), slog.Any("Compose", *c))
 	return c
 }
 
+// TODO: replace client-side merge with server-side Multipart Upload +
+// UploadPartCopy (CreateMultipartUpload -> UploadPartCopy per part ->
+// CompleteMultipartUpload). The current approach downloads all parts and
+// re-uploads via a single PutObject, which doubles traffic through the client
+// and fails for merged objects over the 5GB PutObject limit.
+// Deferred: no AWS/S3 upload use case yet.
 func (c *Compose) ComposeFile(
 	ctx context.Context,
 	objectName string, // Final composed filename
 	parts []string, // Chunk file list
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) error {
 	// Check context timeout
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled: %w", ctx.Err())
-		logger.Error("AWS Compose canceled before connect", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("AWS Compose canceled before connect", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	default:
 	}
@@ -65,7 +71,7 @@ func (c *Compose) ComposeFile(
 	// Initialize S3 client
 	s3Client, err := c.initS3Client(ctx)
 	if err != nil {
-		logger.Error("create S3 client failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("create S3 client failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return fmt.Errorf("new s3 client failed: %w", err)
 	}
 
@@ -75,14 +81,14 @@ func (c *Compose) ComposeFile(
 		// Skip if same name
 		if partName == objectName {
 			logger.Info("single file name matches final name, skip compose",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("object", objectName))
 			return nil
 		}
 
 		// Copy file
 		logger.Info("start copy single file to final location",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("from", partName),
 			slog.String("to", objectName))
 
@@ -94,14 +100,14 @@ func (c *Compose) ComposeFile(
 		_, err := s3Client.CopyObject(ctx, copyInput)
 		if err != nil {
 			logger.Error("copy single file failed",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("from", partName),
 				slog.String("to", objectName),
 				slog.Any("err", err))
 			return fmt.Errorf("copy single file failed: %w", err)
 		}
 		logger.Info("copy single file success",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("from", partName),
 			slog.String("to", objectName))
 
@@ -114,24 +120,24 @@ func (c *Compose) ComposeFile(
 			var apiErr smithy.APIError
 			if errors.As(delErr, &apiErr) {
 				logger.Warn("delete single source file failed (copy success)",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("partName", partName),
 					slog.String("code", apiErr.ErrorCode()),
 					slog.Any("err", delErr))
 			} else {
 				logger.Warn("delete single source file failed (copy success)",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("partName", partName),
 					slog.Any("err", delErr))
 			}
 		} else {
 			logger.Info("delete single source file success",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("partName", partName))
 		}
 
 		logger.Info("single file process completed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("finalObject", objectName))
 		return nil
 	}
@@ -140,7 +146,8 @@ func (c *Compose) ComposeFile(
 	level := 0
 	var tempObjects []string // Track temporary composed files
 
-	// Tree composition: merge up to 1000 chunks per round (S3 max per request)
+	// Tree composition: merge up to 1000 chunks per round (self-imposed batch
+	// size, not an S3 API limit; each round's temp object must stay under 5GB)
 	for len(current) > 1 {
 		var next []string
 
@@ -153,9 +160,9 @@ func (c *Compose) ComposeFile(
 			tmpObjectName := fmt.Sprintf("%s.compose.%d.%d", objectName, level, i)
 
 			// Merge current group of chunks to temp file
-			if err := c.mergePartsToTempFile(ctx, s3Client, group, tmpObjectName, pre, logger); err != nil {
+			if err := c.mergePartsToTempFile(ctx, s3Client, group, tmpObjectName, logPrefix, logger); err != nil {
 				logger.Error("merge temp object failed",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("tmpObjectName", tmpObjectName),
 					slog.Int("level", level),
 					slog.Any("group", group),
@@ -166,7 +173,7 @@ func (c *Compose) ComposeFile(
 			next = append(next, tmpObjectName)
 			tempObjects = append(tempObjects, tmpObjectName)
 			logger.Info("merge temp object success",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("name", tmpObjectName),
 				slog.Int("level", level),
 				slog.Any("from", group))
@@ -178,7 +185,7 @@ func (c *Compose) ComposeFile(
 
 	// 3. Final composition: temp file → final file
 	logger.Info("start finalize object",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("from", current[0]),
 		slog.String("to", objectName))
 
@@ -191,7 +198,7 @@ func (c *Compose) ComposeFile(
 	_, err = s3Client.CopyObject(ctx, finalCopyInput)
 	if err != nil {
 		logger.Error("finalize object copy failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("from", current[0]),
 			slog.String("to", objectName),
 			slog.Any("err", err))
@@ -210,13 +217,13 @@ func (c *Compose) ComposeFile(
 				var apiErr smithy.APIError
 				if errors.As(delErr, &apiErr) {
 					logger.Warn("delete temp object failed",
-						slog.String("pre", pre),
+						slog.String("pre", logPrefix),
 						slog.String("tmp", tmp),
 						slog.String("code", apiErr.ErrorCode()),
 						slog.Any("err", delErr))
 				} else {
 					logger.Warn("delete temp object failed",
-						slog.String("pre", pre),
+						slog.String("pre", logPrefix),
 						slog.String("tmp", tmp),
 						slog.Any("err", delErr))
 				}
@@ -231,7 +238,7 @@ func (c *Compose) ComposeFile(
 	}
 	if _, delErr := s3Client.DeleteObject(ctx, delFinalTempInput); delErr != nil {
 		logger.Warn("delete final temp object failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("tmp", current[0]),
 			slog.Any("err", delErr))
 	}
@@ -246,13 +253,13 @@ func (c *Compose) ComposeFile(
 			var apiErr smithy.APIError
 			if errors.As(delErr, &apiErr) {
 				logger.Warn("delete part object failed",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("part", p),
 					slog.String("code", apiErr.ErrorCode()),
 					slog.Any("err", delErr))
 			} else {
 				logger.Warn("delete part object failed",
-					slog.String("pre", pre),
+					slog.String("pre", logPrefix),
 					slog.String("part", p),
 					slog.Any("err", delErr))
 			}
@@ -260,7 +267,7 @@ func (c *Compose) ComposeFile(
 	}
 
 	logger.Info("multi file compose success",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("finalObject", objectName))
 	return nil
 }
@@ -317,13 +324,16 @@ func (u *Compose) initS3Client(ctx context.Context) (*s3.Client, error) {
 	}), nil
 }
 
-// mergePartsToTempFile merges chunks to temp file (S3-compatible compose logic)
+// mergePartsToTempFile merges chunks by downloading them to a local temp file
+// and re-uploading with PutObject (client-side merge; see TODO on ComposeFile).
+// Note: the 1000-per-round batch size in ComposeFile is self-imposed, not an
+// S3 API limit; the real constraint here is the 5GB PutObject ceiling.
 func (c *Compose) mergePartsToTempFile(
 	ctx context.Context,
 	client *s3.Client,
 	parts []string,
 	tempName string,
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) error {
 	// Create temp local file
@@ -363,7 +373,7 @@ func (c *Compose) mergePartsToTempFile(
 		}
 
 		logger.Debug("merge part to temp file",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("part", part),
 			slog.String("temp", tempName))
 	}

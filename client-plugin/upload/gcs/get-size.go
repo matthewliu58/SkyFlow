@@ -18,7 +18,7 @@ type GetSize struct {
 
 func NewGetSize(
 	bucketName, credFile string,
-	pre string, // Log prefix (keep consistent with previous)
+	logPrefix string, // Log prefix (keep consistent with previous)
 	logger *slog.Logger, // Log instance (keep consistent with previous)
 ) *GetSize {
 	gs := &GetSize{
@@ -26,11 +26,11 @@ func NewGetSize(
 		credFile:   credFile,
 	}
 	// Same log printing logic as NewDownload/NewUpload
-	logger.Info("NewGetSize", slog.String("pre", pre), slog.Any("GetSize", *gs))
+	logger.Info("NewGetSize", slog.String("pre", logPrefix), slog.Any("GetSize", *gs))
 	return gs
 }
 
-func (g *GetSize) GetFileSize(ctx context.Context, filename string, pre string, logger *slog.Logger) (int64, error) {
+func (g *GetSize) GetFileSize(ctx context.Context, filename string, logPrefix string, logger *slog.Logger) (int64, error) {
 
 	objectName := filename
 
@@ -38,7 +38,7 @@ func (g *GetSize) GetFileSize(ctx context.Context, filename string, pre string, 
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("get csg file size canceled: %w", ctx.Err())
-		logger.Error("GetGCSObjectSize canceled before connect", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("GetGCSObjectSize canceled before connect", slog.String("pre", logPrefix), slog.Any("err", err))
 		return 0, err
 	default:
 	}
@@ -47,12 +47,12 @@ func (g *GetSize) GetFileSize(ctx context.Context, filename string, pre string, 
 	os.Setenv("GOOGLE_APPLICATION_CREDENTIALS", g.credFile)
 
 	// Create GCS client (with timeout control)
-	ctx_, cancel := context.WithTimeout(ctx, 1*time.Minute) // Avoid hanging
+	clientCtx, cancel := context.WithTimeout(ctx, 1*time.Minute) // Avoid hanging
 	defer cancel()
 
-	client, err := storage.NewClient(ctx_)
+	client, err := storage.NewClient(clientCtx)
 	if err != nil {
-		logger.Error("create GCS client failed", slog.String("pre", pre),
+		logger.Error("create GCS client failed", slog.String("pre", logPrefix),
 			slog.String("bucketName", g.bucketName),
 			slog.String("objectName", objectName),
 			slog.Any("err", err))
@@ -65,9 +65,9 @@ func (g *GetSize) GetFileSize(ctx context.Context, filename string, pre string, 
 	obj := bucket.Object(objectName)
 
 	// Get Object metadata (core: read Size from Attrs)
-	attrs, err := obj.Attrs(ctx_)
+	attrs, err := obj.Attrs(clientCtx)
 	if err != nil {
-		logger.Error("get GCS Object metadata failed", slog.String("pre", pre),
+		logger.Error("get GCS Object metadata failed", slog.String("pre", logPrefix),
 			slog.String("bucketName", g.bucketName),
 			slog.String("objectName", objectName),
 			slog.Any("err", err))
@@ -79,7 +79,7 @@ func (g *GetSize) GetFileSize(ctx context.Context, filename string, pre string, 
 	}
 
 	// Log result
-	logger.Info("successfully get GCS Object size", slog.String("pre", pre),
+	logger.Info("successfully get GCS Object size", slog.String("pre", logPrefix),
 		slog.String("bucketName", g.bucketName),
 		slog.String("objectName", objectName),
 		slog.Int64("file_size_bytes", attrs.Size),

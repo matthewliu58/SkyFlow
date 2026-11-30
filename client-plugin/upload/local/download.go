@@ -15,14 +15,14 @@ type Download struct {
 
 func NewDownload(
 	localDir string,
-	pre string, // Log prefix (keep consistent with previous)
+	logPrefix string, // Log prefix (keep consistent with previous)
 	logger *slog.Logger, // Log instance (keep consistent with previous)
 ) *Download {
 	d := &Download{
 		localDir: localDir,
 	}
 	// Same log printing logic as other init functions
-	logger.Info("NewDownload", slog.String("pre", pre), slog.Any("Download", *d))
+	logger.Info("NewDownload", slog.String("pre", logPrefix), slog.Any("Download", *d))
 	return d
 }
 
@@ -34,7 +34,7 @@ func (d *Download) DownloadFile(
 	length int64,
 	bs string,
 	inMemory bool, // New parameter at the end, doesn't affect existing calls
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) (io.ReadCloser, error) {
 
@@ -47,7 +47,7 @@ func (d *Download) DownloadFile(
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled before start: %w", ctx.Err())
-		logger.Error("LocalReadRangeChunk canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("LocalReadRangeChunk canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return nil, err
 	default:
 	}
@@ -57,7 +57,7 @@ func (d *Download) DownloadFile(
 	localFilePath = filepath.Clean(localFilePath) // Normalize path (handle multiple slashes/relative paths)
 
 	logger.Info("Start range reading of local file",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("localFilePath", localFilePath),
 		slog.Int64("start", start),
 		slog.Int64("length", length))
@@ -85,7 +85,7 @@ func (d *Download) DownloadFile(
 		actualStart = 0
 		actualLength = fileTotalSize
 		logger.Info("Read entire file",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("localFilePath", localFilePath),
 			slog.Int64("fileTotalSize", fileTotalSize))
 	} else {
@@ -102,7 +102,7 @@ func (d *Download) DownloadFile(
 		if start+length > fileTotalSize {
 			actualLength = fileTotalSize - start
 			logger.Warn("Read length exceeds file size, automatically truncated",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.Int64("requestedLength", length),
 				slog.Int64("actualLength", actualLength),
 				slog.Int64("fileTotalSize", fileTotalSize))
@@ -110,7 +110,7 @@ func (d *Download) DownloadFile(
 			actualLength = length
 		}
 		logger.Info("Read specified range of the file",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.Int64("actualStart", actualStart),
 			slog.Int64("actualLength", actualLength))
 	}
@@ -132,15 +132,15 @@ func (d *Download) DownloadFile(
 	limitedReader := io.LimitReader(file, actualLength)
 	// Wrap as ReadCloser, close underlying file handle on Close
 	readerWrapper := &localFileReaderWrapper{
-		reader: limitedReader,
-		file:   file,
-		pre:    pre,
-		logger: logger,
-		path:   localFilePath,
+		reader:    limitedReader,
+		file:      file,
+		logPrefix: logPrefix,
+		logger:    logger,
+		path:      localFilePath,
 	}
 
 	logger.Info("Local file reader created successfully",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("localFilePath", localFilePath),
 		slog.Int64("readStart", actualStart),
 		slog.Int64("readLength", actualLength))
@@ -151,12 +151,12 @@ func (d *Download) DownloadFile(
 // localFileReaderWrapper Wraps local file Reader, implements io.ReadCloser interface
 // Core: unified resource release (close underlying file handle on Close)
 type localFileReaderWrapper struct {
-	reader io.Reader    // Length-limited Reader
-	file   *os.File     // Underlying file handle (for Close)
-	pre    string       // Log prefix
-	logger *slog.Logger // Log object
-	path   string       // File path (for logging)
-	closed bool         // Whether closed (avoid double close)
+	reader    io.Reader    // Length-limited Reader
+	file      *os.File     // Underlying file handle (for Close)
+	logPrefix string       // Log prefix
+	logger    *slog.Logger // Log object
+	path      string       // File path (for logging)
+	closed    bool         // Whether closed (avoid double close)
 }
 
 // Read Implements io.Reader interface: stream read specified range
@@ -175,13 +175,13 @@ func (w *localFileReaderWrapper) Close() error {
 	w.closed = true
 	if err := w.file.Close(); err != nil {
 		w.logger.Error("Failed to close local file reader",
-			slog.String("pre", w.pre),
+			slog.String("pre", w.logPrefix),
 			slog.String("filePath", w.path),
 			slog.Any("err", err))
 		return fmt.Errorf("failed to close file: %w", err)
 	}
 	w.logger.Info("Local file reader closed successfully",
-		slog.String("pre", w.pre),
+		slog.String("pre", w.logPrefix),
 		slog.String("filePath", w.path))
 	return nil
 }

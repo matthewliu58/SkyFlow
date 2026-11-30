@@ -45,36 +45,36 @@ type Proxy struct {
 	LocalDir string `json:"local_dir" form:"local_dir"`
 }
 
-type End struct {
-	Type      string      `json:"type" form:"type"` // Source type
-	Interface interface{} `json:"interface" form:"interface"`
+type StorageEndpoint struct {
+	Type   string      `json:"type" form:"type"` // Source type
+	Params interface{} `json:"interface" form:"interface"`
 }
 
 type UploadStruct struct {
-	User      User      `json:"user" form:"user"`
-	File      File      `json:"file" form:"file"`
-	Proxy     Proxy     `json:"proxy" form:"proxy"`
-	Source    End       `json:"source" form:"source"`
-	Dest      End       `json:"dest" form:"dest"`
-	EndPoints EndPoints `json:"end_points" form:"end_points"`
+	User      User            `json:"user" form:"user"`
+	File      File            `json:"file" form:"file"`
+	Proxy     Proxy           `json:"proxy" form:"proxy"`
+	Source    StorageEndpoint `json:"source" form:"source"`
+	Dest      StorageEndpoint `json:"dest" form:"dest"`
+	EndPoints EndPoints       `json:"end_points" form:"end_points"`
 }
 
 type GetFileSizeInterface interface {
-	GetFileSize(ctx context.Context, filename string, pre string, logger *slog.Logger) (int64, error)
+	GetFileSize(ctx context.Context, filename string, logPrefix string, logger *slog.Logger) (int64, error)
 }
 
 type ComposeFileInterface interface {
-	ComposeFile(ctx context.Context, objectName string, parts []string, pre string, logger *slog.Logger) error
+	ComposeFile(ctx context.Context, objectName string, parts []string, logPrefix string, logger *slog.Logger) error
 }
 
 type DownloadFileInterface interface {
 	DownloadFile(ctx context.Context, filename string, newFilename string, start int64,
-		length int64, bs string, inMemory bool, pre string, logger *slog.Logger) (io.ReadCloser, error)
+		length int64, bs string, inMemory bool, logPrefix string, logger *slog.Logger) (io.ReadCloser, error)
 }
 
 type UploadFileInterface interface {
 	UploadFile(ctx context.Context, objectName string, contentLength int64, hops string, rateLimiter *rate.Limiter,
-		reader io.ReadCloser, inMemory bool, pre string, logger *slog.Logger) error
+		reader io.ReadCloser, inMemory bool, logPrefix string, logger *slog.Logger) error
 }
 
 type FileOperateInterfaces struct {
@@ -85,99 +85,99 @@ type FileOperateInterfaces struct {
 }
 
 // InitInterface Initialize file operation interfaces
-func InitInterface(clientB bool, us UploadStruct, pre string, logger *slog.Logger) FileOperateInterfaces {
-	var fo FileOperateInterfaces
+func InitInterface(directMode bool, us UploadStruct, logPrefix string, logger *slog.Logger) FileOperateInterfaces {
+	var fileOps FileOperateInterfaces
 
 	// Step 1: Initialize read/download interfaces (branch by Source.Type)
 	switch us.Source.Type {
-	case util.GCSCLoud:
-		gcp_ := ExtractGCPFromInterface(us.Source.Interface, pre, logger)
-		if gcp_ == nil {
-			return fo
+	case util.GCSCloud:
+		gcpCfg := ExtractGCPFromInterface(us.Source.Params, logPrefix, logger)
+		if gcpCfg == nil {
+			return fileOps
 		}
-		fo.GetFileSize = gcs.NewGetSize(gcp_.BucketName, config.Config_.GCPServiceAccount, pre, logger)
-		fo.DownloadFile = gcs.NewDownload(us.Proxy.LocalDir, gcp_.BucketName, config.Config_.GCPServiceAccount, pre, logger)
+		fileOps.GetFileSize = gcs.NewGetSize(gcpCfg.BucketName, config.Current.GCPServiceAccount, logPrefix, logger)
+		fileOps.DownloadFile = gcs.NewDownload(us.Proxy.LocalDir, gcpCfg.BucketName, config.Current.GCPServiceAccount, logPrefix, logger)
 
 	case util.S3Cloud:
-		aws_ := ExtractAWSFromInterface(us.Source.Interface, pre, logger)
-		if aws_ == nil {
-			logger.Error("Extract AWS Source Interface failed", slog.String("pre", pre))
-			return fo
+		awsCfg := ExtractAWSFromInterface(us.Source.Params, logPrefix, logger)
+		if awsCfg == nil {
+			logger.Error("Extract AWS Source Params failed", slog.String("pre", logPrefix))
+			return fileOps
 		}
-		fo.GetFileSize = s3.NewGetSize(aws_.BucketName, aws_.Region,
-			aws_.AccessKey, aws_.SecretKey, aws_.Endpoint, aws_.UsePathStyle, pre, logger)
-		fo.DownloadFile = s3.NewDownload(us.Proxy.LocalDir, aws_.BucketName, aws_.Region,
-			aws_.AccessKey, aws_.SecretKey, aws_.Endpoint, aws_.UsePathStyle, pre, logger)
+		fileOps.GetFileSize = s3.NewGetSize(awsCfg.BucketName, awsCfg.Region,
+			awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
+		fileOps.DownloadFile = s3.NewDownload(us.Proxy.LocalDir, awsCfg.BucketName, awsCfg.Region,
+			awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
 
 	case util.LocalDisk:
-		fo.GetFileSize = local.NewGetSize(us.Proxy.LocalDir, pre, logger)
-		fo.DownloadFile = local.NewDownload(us.Proxy.LocalDir, pre, logger)
+		fileOps.GetFileSize = local.NewGetSize(us.Proxy.LocalDir, logPrefix, logger)
+		fileOps.DownloadFile = local.NewDownload(us.Proxy.LocalDir, logPrefix, logger)
 
 	case util.RemoteDisk:
-		sd := ExtractSourceDiskFromInterface(us.Source.Interface, pre, logger)
-		if sd == nil {
-			return fo
+		srcDisk := ExtractSourceDiskFromInterface(us.Source.Params, logPrefix, logger)
+		if srcDisk == nil {
+			return fileOps
 		}
-		fo.GetFileSize = remote.NewGetSize(sd.User, sd.Host, sd.Password, sd.RemoteDir, pre, logger)
-		fo.DownloadFile = remote.NewDownload(sd.User, sd.Host, sd.Password, sd.RemoteDir, us.Proxy.LocalDir, pre, logger)
+		fileOps.GetFileSize = remote.NewGetSize(srcDisk.User, srcDisk.SSHAddr(), srcDisk.Password, srcDisk.RemoteDir, logPrefix, logger)
+		fileOps.DownloadFile = remote.NewDownload(srcDisk.User, srcDisk.SSHAddr(), srcDisk.Password, srcDisk.RemoteDir, us.Proxy.LocalDir, logPrefix, logger)
 
 	// Optional: Add default branch for better fault tolerance
 	default:
-		logger.Warn("Unsupported Source.Type", slog.String("pre", pre), slog.String("type", string(us.Source.Type)))
-		return fo
+		logger.Warn("Unsupported Source.Type", slog.String("pre", logPrefix), slog.String("type", string(us.Source.Type)))
+		return fileOps
 	}
 
 	// Step 2: Initialize upload/compose interfaces (branch by Dest.Type)
 	switch us.Dest.Type {
-	case util.GCSCLoud:
-		gcp_ := ExtractGCPFromInterface(us.Dest.Interface, pre, logger)
-		if gcp_ == nil {
-			return fo
+	case util.GCSCloud:
+		gcpCfg := ExtractGCPFromInterface(us.Dest.Params, logPrefix, logger)
+		if gcpCfg == nil {
+			return fileOps
 		}
-		if clientB {
-			fo.UploadFile = gcsclient.NewUpload(us.Proxy.LocalDir, gcp_.BucketName, config.Config_.GCPServiceAccount, pre, logger)
-			fo.ComposeFile = gcs.NewCompose(gcp_.BucketName, config.Config_.GCPServiceAccount, pre, logger)
+		if directMode {
+			fileOps.UploadFile = gcsclient.NewUpload(us.Proxy.LocalDir, gcpCfg.BucketName, config.Current.GCPServiceAccount, logPrefix, logger)
+			fileOps.ComposeFile = gcs.NewCompose(gcpCfg.BucketName, config.Current.GCPServiceAccount, logPrefix, logger)
 		} else {
-			fo.UploadFile = gcs.NewUpload(us.Proxy.LocalDir, gcp_.BucketName, gcp_.Token, config.Config_.GCPServiceAccount, pre, logger)
-			fo.ComposeFile = gcs.NewCompose(gcp_.BucketName, config.Config_.GCPServiceAccount, pre, logger)
+			fileOps.UploadFile = gcs.NewUpload(us.Proxy.LocalDir, gcpCfg.BucketName, gcpCfg.Token, config.Current.GCPServiceAccount, logPrefix, logger)
+			fileOps.ComposeFile = gcs.NewCompose(gcpCfg.BucketName, config.Current.GCPServiceAccount, logPrefix, logger)
 		}
 
 	case util.S3Cloud:
-		aws_ := ExtractAWSFromInterface(us.Dest.Interface, pre, logger)
-		if aws_ == nil {
-			logger.Error("Extract AWS Dest Interface failed", slog.String("pre", pre))
-			return fo
+		awsCfg := ExtractAWSFromInterface(us.Dest.Params, logPrefix, logger)
+		if awsCfg == nil {
+			logger.Error("Extract AWS Dest Params failed", slog.String("pre", logPrefix))
+			return fileOps
 		}
-		if clientB {
-			fo.UploadFile = s3client.NewUpload(us.Proxy.LocalDir, aws_.BucketName, aws_.Region,
-				aws_.AccessKey, aws_.SecretKey, aws_.Endpoint, aws_.UsePathStyle, pre, logger)
-			fo.ComposeFile = s3.NewCompose(aws_.BucketName, aws_.Region,
-				aws_.AccessKey, aws_.SecretKey, aws_.Endpoint, aws_.UsePathStyle, pre, logger)
+		if directMode {
+			fileOps.UploadFile = s3client.NewUpload(us.Proxy.LocalDir, awsCfg.BucketName, awsCfg.Region,
+				awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
+			fileOps.ComposeFile = s3.NewCompose(awsCfg.BucketName, awsCfg.Region,
+				awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
 		} else {
-			fo.UploadFile = s3.NewUpload(us.Proxy.LocalDir, aws_.BucketName, aws_.Region,
-				aws_.AccessKey, aws_.SecretKey, aws_.Endpoint, aws_.UsePathStyle, pre, logger)
-			fo.ComposeFile = s3.NewCompose(aws_.BucketName, aws_.Region,
-				aws_.AccessKey, aws_.SecretKey, aws_.Endpoint, aws_.UsePathStyle, pre, logger)
+			fileOps.UploadFile = s3.NewUpload(us.Proxy.LocalDir, awsCfg.BucketName, awsCfg.Region,
+				awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
+			fileOps.ComposeFile = s3.NewCompose(awsCfg.BucketName, awsCfg.Region,
+				awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
 		}
 
 	case util.RemoteDisk:
-		ck_ := ExtractChunkFromInterface(us.Dest.Interface, pre, logger)
-		if ck_ == nil {
-			return fo
+		chunkCfg := ExtractChunkFromInterface(us.Dest.Params, logPrefix, logger)
+		if chunkCfg == nil {
+			return fileOps
 		}
-		if clientB {
-			fo.UploadFile = remoteclient.NewUpload(ck_.Upload, us.Proxy.LocalDir, pre, logger)
-			fo.ComposeFile = remote.NewCompose(ck_.Merge, true, pre, logger)
+		if directMode {
+			fileOps.UploadFile = remoteclient.NewUpload(chunkCfg.Upload, us.Proxy.LocalDir, logPrefix, logger)
+			fileOps.ComposeFile = remote.NewCompose(chunkCfg.Merge, true, logPrefix, logger)
 		} else {
-			fo.UploadFile = remote.NewUpload(us.Proxy.LocalDir, ck_.Upload, pre, logger)
-			fo.ComposeFile = remote.NewCompose(ck_.Merge, true, pre, logger)
+			fileOps.UploadFile = remote.NewUpload(us.Proxy.LocalDir, chunkCfg.Upload, logPrefix, logger)
+			fileOps.ComposeFile = remote.NewCompose(chunkCfg.Merge, true, logPrefix, logger)
 		}
 
 	// Optional: Add default branch for better fault tolerance
 	default:
-		logger.Warn("Unsupported Dest.Type", slog.String("pre", pre), slog.String("type", string(us.Dest.Type)))
+		logger.Warn("Unsupported Dest.Type", slog.String("pre", logPrefix), slog.String("type", string(us.Dest.Type)))
 		// Don't return here, keep initialized GetFileSize/DownloadFile
 	}
 
-	return fo
+	return fileOps
 }

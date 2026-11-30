@@ -1,7 +1,7 @@
 package remote
 
 import (
-	limitrate "client-plugin/limit-rate"
+	"client-plugin/ratelimit"
 	"client-plugin/util"
 	"context"
 	"fmt"
@@ -23,7 +23,7 @@ type Upload struct {
 
 func NewUpload(
 	localBaseDir, uploadURL string,
-	pre string, // Log prefix (keep consistent with previous)
+	logPrefix string, // Log prefix (keep consistent with previous)
 	logger *slog.Logger, // Log instance (keep consistent with previous)
 ) *Upload {
 	u := &Upload{
@@ -31,7 +31,7 @@ func NewUpload(
 		uploadURL:    uploadURL,
 	}
 	// Same log printing logic as other init functions
-	logger.Info("NewUpload", slog.String("pre", pre), slog.Any("Upload", *u))
+	logger.Info("NewUpload", slog.String("pre", logPrefix), slog.Any("Upload", *u))
 	return u
 }
 
@@ -45,23 +45,23 @@ func (u *Upload) UploadFile(
 	rateLimiter *rate.Limiter,
 	reader io.ReadCloser,
 	inMemory bool,
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) error {
 
-	logger.Info("UploadFile start", slog.String("pre", pre), slog.Bool("inMemory", inMemory))
+	logger.Info("UploadFile start", slog.String("pre", logPrefix), slog.Bool("inMemory", inMemory))
 
 	// ---------------------- 1. Basic parameter validation (null check) ----------------------
 	if len(hops) == 0 {
 		err := fmt.Errorf("hops is empty")
-		logger.Error("Invalid hops", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("Invalid hops", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled before start: %w", ctx.Err())
-		logger.Error("UploadFileChunkbyProxy canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("UploadFileChunkbyProxy canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	default:
 	}
@@ -83,47 +83,47 @@ func (u *Upload) UploadFile(
 		localFilePath = filepath.Clean(localFilePath) // Normalize path (prevent multiple slashes)
 
 		logger.Info("prepare to read local file",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("localFilePath", localFilePath))
 
 		f, err := os.Open(localFilePath)
 		if err != nil {
 			logger.Error("failed to open local file",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.String("localFilePath", localFilePath),
 				slog.Any("err", err))
 			return fmt.Errorf("failed to open local file: %w", err)
 		}
 		proxyReader = f // 替换为本地文件Reader
 		logger.Info("local file opened successfully",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("localFilePath", localFilePath))
 	} else {
 		// Mode 2: inMemory=true -> use externally provided memory Reader
 		if proxyReader == nil {
 			err := fmt.Errorf("inMemory=true but reader is nil")
-			logger.Error("invalid reader", slog.String("pre", pre), slog.Any("err", err))
+			logger.Error("invalid reader", slog.String("pre", logPrefix), slog.Any("err", err))
 			return err
 		}
-		logger.Info("use in-memory reader for upload", slog.String("pre", pre))
+		logger.Info("use in-memory reader for upload", slog.String("pre", logPrefix))
 	}
 
 	// ---------------------- 3. Rate limit wrap Reader ----------------------
-	rateLimitedBody := limitrate.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
-	logger.Info("rate limiter applied to reader", slog.String("pre", pre))
+	rateLimitedBody := ratelimit.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
+	logger.Info("rate limiter applied to reader", slog.String("pre", logPrefix))
 
 	// ---------------------- 4. Parse hops and construct URL ----------------------
 	hopList := strings.Split(hops, ",")
 	if len(hopList) == 0 {
 		err := fmt.Errorf("invalid X-Hops: %s (split empty)", hops)
-		logger.Error("parse hops failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("parse hops failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}
 	firstHop := hopList[0]
 
 	url, _ := util.ReplaceUploadURLHost(u.uploadURL, firstHop)
 	logger.Info("construct upload URL",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("url", url),
 		slog.String("firstHop", firstHop))
 
@@ -131,7 +131,7 @@ func (u *Upload) UploadFile(
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, rateLimitedBody)
 	if err != nil {
 		logger.Error("create HTTP request failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.Any("err", err))
 		return fmt.Errorf("new request: %w", err)
 	}
@@ -144,19 +144,19 @@ func (u *Upload) UploadFile(
 	req.Header.Set(util.HeaderDestType, util.RemoteDisk)
 	req.Header.Set(util.HeaderFileName, objectName)
 	req.Header.Set(util.HeaderChunkName, objectName)
-	logger.Info("HTTP request headers set", slog.String("pre", pre))
+	logger.Info("HTTP request headers set", slog.String("pre", logPrefix))
 
 	// 发送请求
 	client := &http.Client{Timeout: 1 * time.Minute}
 	logger.Info("send HTTP request to proxy",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("url", url),
 		slog.String("timeout", "5m"))
 
 	resp, err := client.Do(req)
 	if err != nil {
 		logger.Error("HTTP request failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("url", url),
 			slog.Any("err", err))
 		return fmt.Errorf("http do: %w", err)
@@ -169,19 +169,19 @@ func (u *Upload) UploadFile(
 		if readErr != nil {
 			respBody = []byte("failed to read response body")
 			logger.Error("read error response failed",
-				slog.String("pre", pre),
+				slog.String("pre", logPrefix),
 				slog.Any("err", readErr))
 		}
 		err := fmt.Errorf("upload failed: %d %s", resp.StatusCode, string(respBody))
 		logger.Error("upload to chunk by proxy failed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.Int("statusCode", resp.StatusCode),
 			slog.String("response", string(respBody)))
 		return err
 	}
 
 	logger.Info("UploadFileChunkbyProxy success",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("url", url))
 
 	return nil

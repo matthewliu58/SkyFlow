@@ -221,13 +221,13 @@ func TestChunkEventLoopResults(t *testing.T) {
 
 	t.Run("success returns nil and sorted parts", func(t *testing.T) {
 		fc := &fakeCompose{}
-		fo := base.FileOperateInterfaces{ComposeFile: fc}
+		fileOps := base.FileOperateInterfaces{ComposeFile: fc}
 		chunks := mkChunks(completed)
 		events := make(chan upload.ChunkEvent, 1)
 		done := make(chan error, 1)
 		events <- upload.ChunkEvent{Type: upload.ChunkFinished}
 
-		go upload.ChunkEventLoop(context.Background(), fo, base.UploadStruct{}, chunks, nil, events, done, true, "t", logger)
+		go upload.ChunkEventLoop(context.Background(), fileOps, base.UploadStruct{}, chunks, nil, events, done, true, "t", logger)
 		select {
 		case err := <-done:
 			if err != nil {
@@ -242,12 +242,12 @@ func TestChunkEventLoopResults(t *testing.T) {
 	})
 
 	t.Run("compose failure propagates", func(t *testing.T) {
-		fo := base.FileOperateInterfaces{ComposeFile: &fakeCompose{err: io.ErrUnexpectedEOF}}
+		fileOps := base.FileOperateInterfaces{ComposeFile: &fakeCompose{err: io.ErrUnexpectedEOF}}
 		events := make(chan upload.ChunkEvent, 1)
 		done := make(chan error, 1)
 		events <- upload.ChunkEvent{Type: upload.ChunkFinished}
 
-		go upload.ChunkEventLoop(context.Background(), fo, base.UploadStruct{}, mkChunks(completed), nil, events, done, true, "t", logger)
+		go upload.ChunkEventLoop(context.Background(), fileOps, base.UploadStruct{}, mkChunks(completed), nil, events, done, true, "t", logger)
 		select {
 		case err := <-done:
 			if err == nil || !strings.Contains(err.Error(), "compose") {
@@ -263,12 +263,12 @@ func TestChunkEventLoopResults(t *testing.T) {
 			"0": {upload.ChunkStatusCompleted, time.Now()},
 			"1": {upload.ChunkStatusTransferFailed, time.Now()},
 		})
-		fo := base.FileOperateInterfaces{ComposeFile: &fakeCompose{}}
+		fileOps := base.FileOperateInterfaces{ComposeFile: &fakeCompose{}}
 		events := make(chan upload.ChunkEvent, 1)
 		done := make(chan error, 1)
 		events <- upload.ChunkEvent{Type: upload.ChunkFinished}
 
-		go upload.ChunkEventLoop(context.Background(), fo, base.UploadStruct{}, m, nil, events, done, true, "t", logger)
+		go upload.ChunkEventLoop(context.Background(), fileOps, base.UploadStruct{}, m, nil, events, done, true, "t", logger)
 		select {
 		case err := <-done:
 			if err == nil || !strings.Contains(err.Error(), "not completed") {
@@ -280,7 +280,7 @@ func TestChunkEventLoopResults(t *testing.T) {
 	})
 
 	// Regression: nil ComposeFile used to return without signaling done,
-	// hanging UploadFunc until the global timeout.
+	// hanging RunChunkedUpload until the global timeout.
 	t.Run("nil compose signals error", func(t *testing.T) {
 		events := make(chan upload.ChunkEvent, 1)
 		done := make(chan error, 1)

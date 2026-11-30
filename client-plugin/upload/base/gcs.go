@@ -11,18 +11,18 @@ type GCP struct {
 	//CredFile   string `json:"cred_file" form:"cred_file"`     // GCP credential file
 }
 
-func ExtractGCPFromInterface(obj interface{}, pre string, logger *slog.Logger) *GCP {
+func ExtractGCPFromInterface(obj interface{}, logPrefix string, logger *slog.Logger) *GCP {
 	// 1. Convert obj to JSON bytes first
 	data, err := json.Marshal(obj)
 	if err != nil {
-		logger.Error("marshal interface failed", slog.Any("pre", pre), slog.Any("err", err))
+		logger.Error("marshal interface failed", slog.Any("pre", logPrefix), slog.Any("err", err))
 		return nil
 	}
 
 	// 2. Then deserialize to GCP
 	var gcp GCP
 	if err = json.Unmarshal(data, &gcp); err != nil {
-		logger.Error("unmarshal to GCP failed", slog.Any("pre", pre), slog.Any("err", err))
+		logger.Error("unmarshal to GCP failed", slog.Any("pre", logPrefix), slog.Any("err", err))
 		return nil
 	}
 

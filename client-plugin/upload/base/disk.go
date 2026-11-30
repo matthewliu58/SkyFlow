@@ -3,6 +3,7 @@ package base
 import (
 	"encoding/json"
 	"log/slog"
+	"net"
 )
 
 type SourceDisk struct {
@@ -13,25 +14,35 @@ type SourceDisk struct {
 	RemoteDir string `json:"ssh_remote_dir" form:"ssh_remote_dir"` // Remote file directory
 }
 
-func ExtractSourceDiskFromInterface(obj interface{}, pre string, logger *slog.Logger) *SourceDisk {
+// SSHAddr builds the host:port address for ssh.Dial.
+// Port falls back to 22 when not provided; Host alone is not dialable.
+func (srcDisk *SourceDisk) SSHAddr() string {
+	port := srcDisk.Port
+	if port == "" {
+		port = "22"
+	}
+	return net.JoinHostPort(srcDisk.Host, port)
+}
+
+func ExtractSourceDiskFromInterface(obj interface{}, logPrefix string, logger *slog.Logger) *SourceDisk {
 	if obj == nil {
-		logger.Error("SourceDisk interface is nil", slog.String("pre", pre))
+		logger.Error("SourceDisk interface is nil", slog.String("pre", logPrefix))
 		return nil
 	}
 
 	// 1. Serialize interface{} to JSON
 	data, err := json.Marshal(obj)
 	if err != nil {
-		logger.Error("marshal SourceDisk interface failed", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("marshal SourceDisk interface failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return nil
 	}
 
 	// 2. Deserialize to struct
-	var sd SourceDisk
-	if err = json.Unmarshal(data, &sd); err != nil {
-		logger.Error("unmarshal to SourceDisk failed", slog.String("pre", pre), slog.Any("err", err))
+	var srcDisk SourceDisk
+	if err = json.Unmarshal(data, &srcDisk); err != nil {
+		logger.Error("unmarshal to SourceDisk failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return nil
 	}
 
-	return &sd
+	return &srcDisk
 }

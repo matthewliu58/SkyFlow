@@ -24,7 +24,7 @@ type Download struct {
 
 func NewDownload(
 	user, hostPort, password, remoteDir, localDir string,
-	pre string, // Log prefix (keep consistent with previous)
+	logPrefix string, // Log prefix (keep consistent with previous)
 	logger *slog.Logger, // Log instance (keep consistent with previous)
 ) *Download {
 	d := &Download{
@@ -35,7 +35,7 @@ func NewDownload(
 		localDir:  localDir,
 	}
 	// Same log printing logic as other init functions
-	logger.Info("NewDownload", slog.String("pre", pre), slog.Any("Download", *d))
+	logger.Info("NewDownload", slog.String("pre", logPrefix), slog.Any("Download", *d))
 	return d
 }
 
@@ -47,14 +47,14 @@ func (d *Download) DownloadFile(
 	length int64,
 	bs string,
 	inMemory bool, // New parameter at the end, doesn't affect existing calls
-	pre string,
+	logPrefix string,
 	logger *slog.Logger,
 ) (io.ReadCloser, error) {
 
 	select {
 	case <-ctx.Done():
 		err := fmt.Errorf("upload canceled before start: %w", ctx.Err())
-		logger.Error("SSHDDReadRangeChunk canceled", slog.String("pre", pre), slog.Any("err", err))
+		logger.Error("SSHDDReadRangeChunk canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return nil, err
 	default:
 	}
@@ -67,15 +67,15 @@ func (d *Download) DownloadFile(
 	if length <= 0 {
 		// Get remote file total size
 
-		gs := NewGetSize(d.user, d.hostPort, d.password, d.remoteDir, pre, logger)
-		fileSize, err := gs.GetFileSize(ctx, filename, pre, logger)
+		gs := NewGetSize(d.user, d.hostPort, d.password, d.remoteDir, logPrefix, logger)
+		fileSize, err := gs.GetFileSize(ctx, filename, logPrefix, logger)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get file size: %w", err)
 		}
 		actualStart = 0         // Read from beginning
 		actualLength = fileSize // Read full file size
 		logger.Info("Read entire file",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("remoteFile", remoteFile),
 			slog.Int64("fileTotalSize(bytes)", actualLength))
 	} else {
@@ -86,7 +86,7 @@ func (d *Download) DownloadFile(
 		actualStart = start
 		actualLength = length
 		logger.Info("Read specified range",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("remoteFile", remoteFile),
 			slog.Int64("startPosition(bytes)", actualStart),
 			slog.Int64("readLength(bytes)", actualLength))
@@ -96,7 +96,7 @@ func (d *Download) DownloadFile(
 	if strings.TrimSpace(bs) == "" {
 		bs = util.AutoSelectBs(actualLength)
 		//logger.Info("Auto select block size",
-		//	slog.String("pre", pre),
+		//	slog.String("pre", logPrefix),
 		//	slog.String("blockSize", bs))
 	}
 
@@ -142,7 +142,7 @@ func (d *Download) DownloadFile(
 
 	// 10. Start dd command
 	logger.Info(fmt.Sprintf("Execute dd command (%s mode)", map[bool]string{true: "in-memory stream", false: "local disk"}[inMemory]),
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("command", ddCmd))
 	if err = session.Start(ddCmd); err != nil {
 		session.Close()
@@ -153,7 +153,7 @@ func (d *Download) DownloadFile(
 	// ==================== Mode 1: inMemory=true -> In-memory stream (no disk write) ====================
 	if inMemory {
 		logger.Info("Read remote file (in-memory streaming mode, no disk write)",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("remoteFile", remoteFile))
 
 		// Wrap Reader and SSH resources (caller Close releases)
@@ -161,7 +161,7 @@ func (d *Download) DownloadFile(
 			reader:       stdout,
 			session:      session,
 			client:       client,
-			pre:          pre,
+			logPrefix:    logPrefix,
 			logger:       logger,
 			ddCmd:        ddCmd,
 			actualLength: actualLength,
@@ -190,7 +190,7 @@ func (d *Download) DownloadFile(
 
 	// 13. Execute dd command and write output to local file
 	logger.Info("Write dd output to local file",
-		slog.String("pre", pre),
+		slog.String("pre", logPrefix),
 		slog.String("outputFile", localFilePath))
 
 	// Copy dd output to local file at once (original logic)
@@ -204,7 +204,7 @@ func (d *Download) DownloadFile(
 	// Wait for dd command to complete
 	if err = session.Wait(); err != nil {
 		logger.Warn("dd command completed with non-zero exit status",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("error", err.Error()))
 	}
 
@@ -216,12 +216,12 @@ func (d *Download) DownloadFile(
 	fileInfo, err := os.Stat(localFilePath)
 	if err != nil {
 		logger.Warn("Failed to get local file info",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("file", localFilePath),
 			slog.String("error", err.Error()))
 	} else {
 		logger.Info("File read completed",
-			slog.String("pre", pre),
+			slog.String("pre", logPrefix),
 			slog.String("localFile", localFilePath),
 			slog.Int64("fileSize(bytes)", fileInfo.Size()),
 			slog.String("expectedSize(bytes)", fmt.Sprintf("%d", actualLength)))
@@ -242,7 +242,7 @@ type sshReaderWrapper struct {
 	reader       io.Reader    // dd command stdout pipe (no Close)
 	session      *ssh.Session // SSH session
 	client       *ssh.Client  // SSH client
-	pre          string       // Log prefix
+	logPrefix    string       // Log prefix
 	logger       *slog.Logger // Log object
 	ddCmd        string       // dd command
 	actualLength int64        // Expected read length
@@ -266,7 +266,7 @@ func (w *sshReaderWrapper) Close() error {
 	if !w.readDone {
 		if err := w.session.Wait(); err != nil {
 			w.logger.Warn("dd command completed with non-zero exit status",
-				slog.String("pre", w.pre),
+				slog.String("pre", w.logPrefix),
 				slog.String("command", w.ddCmd),
 				slog.String("error", err.Error()))
 		}
@@ -283,7 +283,7 @@ func (w *sshReaderWrapper) Close() error {
 	}
 
 	w.logger.Info("SSH streaming read resources released",
-		slog.String("pre", w.pre),
+		slog.String("pre", w.logPrefix),
 		slog.String("ddCommand", w.ddCmd))
 
 	if len(errStr) > 0 {

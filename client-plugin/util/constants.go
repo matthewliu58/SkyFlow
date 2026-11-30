@@ -1,7 +1,7 @@
 package util
 
 const (
-	GCSCLoud   = "gcs-cloud"
+	GCSCloud   = "gcs-cloud"
 	S3Cloud    = "s3-cloud"
 	RemoteDisk = "remote-disk"
 	LocalDisk  = "local-disk"
