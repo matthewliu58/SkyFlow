@@ -35,13 +35,17 @@ var (
 	latestResults = make(map[string]Result)
 )
 
-// Update global latest results
+// Swap in this round's results. Replacing (not merging) drops targets that
+// disappeared from the task list, so offline nodes stop being reported as
+// stale ghost links.
 func updateLatestResults(results []Result) {
 	mu.Lock()
 	defer mu.Unlock()
+	fresh := make(map[string]Result, len(results))
 	for _, r := range results {
-		latestResults[r.Target.IP] = r
+		fresh[r.Target.IP] = r
 	}
+	latestResults = fresh
 }
 
 // External call: get latest probe results
@@ -94,7 +98,7 @@ func StartProbePeriodically(ctx context.Context, controlHost string, cfg Config,
 			pre_ := util.GenerateRandomLetters(5)
 
 			// Get probe tasks
-			targets, err := GetProbeTasks(pre, controlHost)
+			targets, err := GetProbeTasks(pre_, controlHost)
 			if err != nil {
 				logger.Error("get probe tasks failed", slog.Any("err", err))
 				time.Sleep(time.Second) // Prevent rapid retry in case of error
@@ -103,7 +107,7 @@ func StartProbePeriodically(ctx context.Context, controlHost string, cfg Config,
 			logger.Info("get probing tasks", slog.String("pre", pre_), slog.Any("targets", targets))
 
 			// Execute one round of probing
-			doProbeLossRTT(targets, cfg, pre, logger)
+			doProbeLossRTT(targets, cfg, pre_, logger)
 
 			// Wait for next period
 			select {
