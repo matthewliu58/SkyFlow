@@ -61,37 +61,7 @@ export GOROOT=/usr/local/go
 export GOPATH=$HOME/go
 export PATH=$PATH:$GOROOT/bin:$GOPATH/bin
 
-# ========== Rust environment ==========
-echo -e "\n==> Install Rust (Stable)"
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-
-# Activate Rust immediately (key! no need to restart terminal)
-source $HOME/.cargo/env
-
-# Persist env vars to bashrc (permanent)
-if ! grep -q ".cargo/env" "$BASHRC"; then
-cat << EOF >> "$BASHRC"
-
-# Rust environment
-source \$HOME/.cargo/env
-EOF
-fi
-
-echo "==> Verify Rust installation"
-rustc --version
-cargo --version
-rustup --version
-
-# ========== Auto-install project dependencies ==========
-#echo -e "\n==> Install required Rust dependencies for data-proxy"
-#cargo add futures_util
-#cargo add bytes
-#cargo add once_cell
-#cargo add sysinfo
-#cargo add tracing
-#cargo add hyper-tls
-
 # ===== Done =====
 echo -e "\n==> All installation done!"
-echo "Go and Rust are ready!"
-echo "You can now run: cargo build or cargo build --release"
+echo "Go is ready!"
+echo "You can now run: go build ./... in each module directory"
