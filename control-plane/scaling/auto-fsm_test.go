@@ -173,15 +173,110 @@ func TestCalculatePerturbation(t *testing.T) {
 	if p := s.calculatePerturbation("t"); p != 0 {
 		t.Fatalf("single sample perturbation = %v, want 0", p)
 	}
-	// Crossing the 0.6 threshold: perturbation = |diff|.
+	// Crossing the old 0.6 threshold: perturbation = |diff|.
 	push(0.8)
 	if p := s.calculatePerturbation("t"); math.Abs(p-0.7) > 1e-9 {
 		t.Fatalf("crossing perturbation = %v, want 0.7", p)
 	}
-	// Both on the same side: insignificant.
+	// Same side of the old threshold: still volatility (paper Eq. 5 is
+	// ungated and symmetric, ΔQ = |Q(t) − Q(t−1)|).
 	push(0.9)
-	if p := s.calculatePerturbation("t"); p != 0 {
-		t.Fatalf("same-side perturbation = %v, want 0", p)
+	if p := s.calculatePerturbation("t"); math.Abs(p-0.1) > 1e-9 {
+		t.Fatalf("same-side perturbation = %v, want 0.1", p)
+	}
+}
+
+// Paper Eq. 6: Z(t+1) = max{0, γ·Z(t) + w^P·ΔQ − S}, S = w^P·ΔQ·u.
+// With defaults γ=0.8, w^P=1, Z=2, ΔQ=0.5: u=0 → 2.1, u=1 → 1.6.
+func TestVolatilityServiceDamping(t *testing.T) {
+	s := newTestScaler(&fakeOperate{})
+	s.Node.Accumulation = 2
+	s.Node.Perturbation = 0.5
+
+	if a := s.calculateVolatilityAccumulation(0); math.Abs(a-2.1) > 1e-9 {
+		t.Fatalf("Z(t+1) with u=0 = %v, want 2.1", a)
+	}
+	if a := s.calculateVolatilityAccumulation(1); math.Abs(a-1.6) > 1e-9 {
+		t.Fatalf("Z(t+1) with u=1 = %v, want 1.6 (served perturbation drained)", a)
+	}
+	// The queue never goes negative.
+	s.Node.Accumulation = 0
+	if a := s.calculateVolatilityAccumulation(1); a != 0 {
+		t.Fatalf("Z(t+1) = %v, want clamped 0", a)
+	}
+}
+
+// Paper Eq. 6 decision order: u = 1{Δ<0} is decided on Z(t), then the
+// service term drains the served perturbation from Z(t+1).
+func TestAutoScalingServiceDrainsQueue(t *testing.T) {
+	push := func(s *Scaler, v float64) {
+		s.Node.VolatilityQueue.Push(storage.NetworkTelemetry{
+			NodeCongestion: storage.NodeCongestionInfo{AvgWeightedCache: v},
+		})
+	}
+
+	// u=1 (scale-up attempted, cloud fails): ΔQ=0.8 is fully served,
+	// Z(t+1) = max{0, 0 + 0.8 − 0.8} = 0.
+	s := newTestScaler(&fakeOperate{createErr: errors.New("cloud unavailable")})
+	push(s, 0.1)
+	push(s, 0.9)
+	s.Override = &ScalerOverride{Delta: deltaPtr(-1)}
+	s.AutoScaling()
+	if s.Node.Accumulation != 0 {
+		t.Fatalf("Z(t+1) = %v, want 0 after serving the perturbation", s.Node.Accumulation)
+	}
+
+	// u=0 (no scale-up): the perturbation accumulates, Z(t+1) = 0.8.
+	s = newTestScaler(&fakeOperate{})
+	push(s, 0.1)
+	push(s, 0.9)
+	s.Override = &ScalerOverride{Delta: deltaPtr(1)}
+	s.AutoScaling()
+	if math.Abs(s.Node.Accumulation-0.8) > 1e-9 {
+		t.Fatalf("Z(t+1) = %v, want 0.8 when nothing was served", s.Node.Accumulation)
+	}
+}
+
+// Paper Eq. 6: Cost = (α·1{Inactive} + β·1{Dormant})·m, α > β. With an
+// empty fleet m = max(1, ceil(η·0)) = 1, so costs equal α and β.
+func TestCalculateCostPaperModel(t *testing.T) {
+	s := newTestScaler(&fakeOperate{})
+	if s.Config.ScalingCostFixed <= s.Config.ScalingCostVariable {
+		t.Fatalf("α=%v must exceed β=%v", s.Config.ScalingCostFixed, s.Config.ScalingCostVariable)
+	}
+
+	s.Node.State = StateInactive
+	if c := s.calculateCost(s.Node); math.Abs(c-s.Config.ScalingCostFixed) > 1e-9 {
+		t.Fatalf("Inactive cost = %v, want α·m = %v", c, s.Config.ScalingCostFixed)
+	}
+	s.Node.State = StateDormant
+	if c := s.calculateCost(s.Node); math.Abs(c-s.Config.ScalingCostVariable) > 1e-9 {
+		t.Fatalf("Dormant cost = %v, want β·m = %v", c, s.Config.ScalingCostVariable)
+	}
+	s.Node.State = StateTriggered
+	if c := s.calculateCost(s.Node); c != 0 {
+		t.Fatalf("Triggered cost = %v, want 0 (no provisioning needed)", c)
+	}
+}
+
+// Paper Eq. 6: m_i = ceil(η·N_i), at least 1 so an empty fleet bootstraps.
+func TestScaleAmount(t *testing.T) {
+	old := util.Config_
+	defer func() { util.Config_ = old }()
+
+	s := newTestScaler(&fakeOperate{})
+	ips := make([]string, 25)
+	util.Config_ = &util.Config{Proxy: util.ProxyConfig{IPs: ips}}
+	if m := s.scaleAmount(); m != 3 { // ceil(0.1·25)
+		t.Fatalf("m = %d, want 3 for N=25, η=0.1", m)
+	}
+	util.Config_ = &util.Config{}
+	if m := s.scaleAmount(); m != 1 {
+		t.Fatalf("m = %d, want 1 for an empty fleet", m)
+	}
+	util.Config_ = nil
+	if m := s.scaleAmount(); m != 1 {
+		t.Fatalf("m = %d, want 1 with no config loaded", m)
 	}
 }
 

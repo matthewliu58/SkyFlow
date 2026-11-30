@@ -34,16 +34,18 @@ const (
 	ActionDelVM   = "del"
 )
 
-// ScaleConfig defines auto-scaling related parameters
+// ScaleConfig defines auto-scaling related parameters. Symbols follow the
+// paper (Sec. 5, Eq. 5–6): w^P = VolatilityWeight, w^S = QueueWeight,
+// γ = DecayFactor, V^S = CostWeight, α = ScalingCostFixed,
+// β = ScalingCostVariable (α > β), η = ScalingRatio.
 type ScaleConfig struct {
-	VolatilityWeight    float64       `json:"volatility_weight"` // Queue and volatility related
-	QueueWeight         float64       `json:"queue_weight"`
-	DecayFactor         float64       `json:"decay_factor"`
-	VolatilityThreshold float64       `json:"volatility_threshold"`
-	CostWeight          float64       `json:"cost_weight"`        // DPP control parameter
-	ScalingCostFixed    float64       `json:"scaling_cost_fixed"` // Cost related
-	ScalingCostVariable float64       `json:"scaling_cost_variable"`
-	ScalingRatio        float64       `json:"scaling_ratio"`
+	VolatilityWeight    float64       `json:"volatility_weight"`     // w^P_i
+	QueueWeight         float64       `json:"queue_weight"`          // w^S_i
+	DecayFactor         float64       `json:"decay_factor"`          // γ_i
+	CostWeight          float64       `json:"cost_weight"`           // V^S_i, DPP control parameter
+	ScalingCostFixed    float64       `json:"scaling_cost_fixed"`    // α_i: cold-start cost per instance
+	ScalingCostVariable float64       `json:"scaling_cost_variable"` // β_i: dormant-wake cost per instance, β < α
+	ScalingRatio        float64       `json:"scaling_ratio"`         // η: m_i = ceil(η·N_i)
 	RetentionAmplifier  float64       `json:"retention_amplifier"`
 	BaseRetentionTime   time.Duration `json:"base_retention_time"` // Retention mechanism
 	RetentionDecay      time.Duration `json:"retention_decay"`
@@ -118,14 +120,13 @@ func (m *TryMutex) Unlock() {
 // NewDefaultScaleConfig returns ScaleConfig with default values
 func NewDefaultScaleConfig() *ScaleConfig {
 	return &ScaleConfig{
-		VolatilityWeight:    1.0, // Queue and volatility related
-		QueueWeight:         1.0,
-		DecayFactor:         0.8,
-		VolatilityThreshold: 0.6, // Ignore small fluctuations
-		CostWeight:          0.1, // Default cost sensitivity // DPP control parameter
-		ScalingCostFixed:    1.0, // Example // Cost related
-		ScalingCostVariable: 1.0,
-		ScalingRatio:        0.1, // Default scale up 1 instance
+		VolatilityWeight:    1.0, // w^P
+		QueueWeight:         1.0, // w^S
+		DecayFactor:         0.8, // γ
+		CostWeight:          0.1, // V^S: default cost sensitivity
+		ScalingCostFixed:    1.0, // α: cold start
+		ScalingCostVariable: 0.2, // β: dormant wake, must stay < α (paper Eq. 6)
+		ScalingRatio:        0.1, // η = 0.1 (paper default)
 		RetentionAmplifier:  400.0,
 		BaseRetentionTime:   10 * time.Minute, // Retention mechanism
 		RetentionDecay:      10 * time.Minute,

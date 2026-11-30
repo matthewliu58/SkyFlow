@@ -40,7 +40,9 @@ func (s *Scaler) StopTicker() {
 	close(s.stopChan)
 }
 
-// Calculate current perturbation \widetilde P_i(t)
+// calculatePerturbation computes ΔQ_i(t) = |Q_i(t) − Q_i(t−1)| (paper Sec. 5,
+// Eq. 5). The perturbation is symmetric and ungated: any queue movement, in
+// either direction, is volatility evidence. Q is the reported stall ratio.
 func (s *Scaler) calculatePerturbation(pre string) float64 {
 
 	var queue []interface{}
@@ -53,25 +55,26 @@ func (s *Scaler) calculatePerturbation(pre string) float64 {
 
 	avgCache := queue[0].(storage.NetworkTelemetry).NodeCongestion.AvgWeightedCache
 	avgCache_ := queue[1].(storage.NetworkTelemetry).NodeCongestion.AvgWeightedCache
-	threshold := s.Config.VolatilityThreshold
-
-	if (avgCache <= threshold && avgCache_ <= threshold) || (avgCache >= threshold && avgCache_ >= threshold) {
-		s.logger.Info("Latest volatility is insignificant",
-			slog.String("pre", pre), slog.Float64("avg_cache_curr", avgCache),
-			slog.Float64("avg_cache_prev", avgCache_), slog.Float64("threshold", threshold))
-		return 0
-	}
 	return math.Abs(avgCache - avgCache_)
 }
 
-func (s *Scaler) calculateVolatilityAccumulation() float64 {
-	a := s.Node.Perturbation*s.Config.VolatilityWeight + s.Node.Accumulation*s.Config.DecayFactor
+// calculateVolatilityAccumulation computes the volatility queue update
+// Z_i(t+1) = max{0, γ_i·Z_i(t) + w^P_i·ΔQ_i(t) − S_i(t)} (paper Eq. 6),
+// where the service term S_i(t) = w^P_i·ΔQ_i(t)·u_i(t) drains exactly the
+// perturbation that was just served by a scale-up (u=1).
+func (s *Scaler) calculateVolatilityAccumulation(u float64) float64 {
+	served := s.Config.VolatilityWeight * s.Node.Perturbation * u
+	a := s.Node.Accumulation*s.Config.DecayFactor + s.Config.VolatilityWeight*s.Node.Perturbation - served
 	if a < 0 {
 		return 0
 	}
 	return a
 }
 
+// calculateDelta computes the DPP drift-minus-penalty objective
+// Δ_i(t) = −γ_i·w^P_i·w^S_i·Z_i(t)·ΔQ_i(t) + V^S_i·Cost_i (paper Eq. 6).
+// node.Accumulation must still hold Z(t) (before this tick's update); the
+// scale-up decision is u_i(t) = 1{Δ_i(t) < 0}.
 func (s *Scaler) calculateDelta(node *NodeState) float64 {
 	if s.Override != nil && s.Override.Delta != nil {
 		return *s.Override.Delta
@@ -83,16 +86,36 @@ func (s *Scaler) calculateDelta(node *NodeState) float64 {
 	return delta
 }
 
-// calculateCost calculates cost using paper formula
+// calculateCost computes Cost_i = (α_i·1{Inactive} + β_i·1{Dormant})·m_i(t)
+// (paper Eq. 6, α > β): booting a fresh VM costs more than waking a dormant
+// one. The u_i(t) factor is applied by the caller's decision order: cost is
+// evaluated under the scale-up hypothesis (u=1) and only takes effect when
+// the resulting delta is negative.
 func (s *Scaler) calculateCost(node *NodeState) float64 {
+	m := float64(s.scaleAmount())
 	switch node.State {
 	case StateInactive:
-		return s.Config.ScalingCostFixed + s.Config.ScalingCostVariable*node.Perturbation
+		return s.Config.ScalingCostFixed * m
 	case StateDormant:
-		return s.Config.ScalingCostVariable * node.Perturbation
+		return s.Config.ScalingCostVariable * m
 	default:
 		return 0
 	}
+}
+
+// scaleAmount computes m_i(t) = ceil(η·N_i) (paper Eq. 6), where N_i is the
+// current proxy fleet size and η = ScalingRatio. At least one instance is
+// scaled so an empty fleet can still bootstrap.
+func (s *Scaler) scaleAmount() int {
+	var n int
+	if util.Config_ != nil {
+		n = len(util.Config_.Proxy.IPs)
+	}
+	m := int(math.Ceil(s.Config.ScalingRatio * float64(n)))
+	if m < 1 {
+		m = 1
+	}
+	return m
 }
 
 func (s *Scaler) AutoScaling() {
@@ -148,10 +171,17 @@ func (s *Scaler) AutoScaling() {
 		s.logger.Warn("Unhandled default case", slog.String("pre", pre))
 	}
 
-	// 2. Calculate current perturbation P, volatility Z, and delta
+	// 2. Calculate perturbation ΔQ(t) and the decision delta against Z(t),
+	// then advance the volatility queue to Z(t+1) with the service term.
+	// Order matters (paper Eq. 6): u = 1{Δ < 0} is decided on the OLD Z(t),
+	// and only then is the served perturbation drained from the queue.
 	node.Perturbation = s.calculatePerturbation(pre)
-	node.Accumulation = s.calculateVolatilityAccumulation()
-	delta := s.calculateDelta(s.Node)
+	delta := s.calculateDelta(node)
+	var u float64
+	if delta < 0 {
+		u = 1
+	}
+	node.Accumulation = s.calculateVolatilityAccumulation(u)
 	s.scalerDump(pre+"-after-calculate-delta", s.logger)
 	s.logger.Info("Calculate delta", slog.String("pre", pre), slog.Float64("delta", delta))
 
@@ -382,11 +412,14 @@ func setHealthState(apiHost, setState, pre string, logger *slog.Logger) bool {
 	return true
 }
 
+// envoyCfgSetTargetIpsURL is a var so tests can point it at an httptest server.
+var envoyCfgSetTargetIpsURL = "http://127.0.0.1:8081/envoy/cfg/setTargetIps"
+
 // sendAddTargetIpsRequest sends request to specified API route
 func sendAddTargetIpsRequest(targetIps []em.EnvoyTargetAddr,
 	action, pre string, logger *slog.Logger) (*em.APICommonResp, error) {
 
-	url := "http://127.0.0.1:8081/envoy/cfg/setTargetIps"
+	url := envoyCfgSetTargetIpsURL
 	body, err := json.Marshal(targetIps)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request body: %v", err)
@@ -403,7 +436,10 @@ func sendAddTargetIpsRequest(targetIps []em.EnvoyTargetAddr,
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Action", action)
 
-	client := &http.Client{Timeout: time.Second}
+	// The handler hot-reloads Envoy synchronously (~2s); the old 1s timeout
+	// always expired first, making every successful attach look failed and
+	// driving the FSM into a redeploy loop.
+	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to send request: %v", err)
@@ -413,6 +449,11 @@ func sendAddTargetIpsRequest(targetIps []em.EnvoyTargetAddr,
 	var response em.APICommonResp
 	if err := json.NewDecoder(resp.Body).Decode(&response); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %v", err)
+	}
+	// A decodable body is not success: the handler reports failures as
+	// code 400/500 inside a JSON body.
+	if response.Code != 0 && response.Code != 200 {
+		return nil, fmt.Errorf("setTargetIps rejected: code=%d message=%s", response.Code, response.Message)
 	}
 
 	return &response, nil
@@ -498,6 +539,15 @@ func (s *Scaler) deployAndAttachVM(vm VM, pre string, logger *slog.Logger) error
 	}
 
 	time.Sleep(2 * time.Second)
+
+	// Point the staged data-plane config at this node's control-plane before
+	// upload; the repo default (127.0.0.1) would make the scaled VM report to
+	// itself and never join the topology.
+	if err := renderPlaneConfig(localPathPlane, pre, logger); err != nil {
+		s.logger.Error("RenderPlaneConfig failed", slog.String("pre", pre),
+			slog.String("localPathPlane", localPathPlane), slog.Any("err", err))
+		return err
+	}
 
 	if err := deployBinaryToServer(
 		username,
