@@ -106,7 +106,7 @@ func (g *GraphManager) Dijkstra(start, end string) ([]string, float64) {
 		for _, e := range graph[currNode] {
 			nextNode := e.DestinationIp
 			// Calculate new path cost
-			newCost := currCost + e.EdgeWeight*alpha
+			newCost := currCost + e.Weight()*alpha
 
 			// If new path is better, update distance and push to priority queue
 			if newCost < dist[nextNode] {

@@ -34,9 +34,11 @@ func ComputeAdmissionRate(
 	// compute path cost C_k^*(t)
 	var pathCost float64 = cost
 
-	// numerical safety
+	// numerical safety: a zero/negative cost means the path is perfectly
+	// healthy; admit at the maximum rate instead of starving the client
+	// with rate 0 (the old behavior penalized the best paths).
 	if pathCost <= 0 {
-		return 0
+		return task.MaxRate
 	}
 
 	// closed-form optimal rate

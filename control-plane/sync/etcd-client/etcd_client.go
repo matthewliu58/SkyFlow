@@ -122,7 +122,13 @@ func WatchPrefix(cli *clientv3.Client, prefix string, callback func(eventType, k
 				case clientv3.EventTypeDelete:
 					eventType = "DELETE"
 				}
-				callback(eventType, string(ev.Kv.Key), string(ev.Kv.Value), logger)
+				val := string(ev.Kv.Value)
+				if ev.Type == clientv3.EventTypeDelete && ev.PrevKv != nil {
+					// DELETE events carry an empty Kv.Value; the removed node's
+					// telemetry is only available via PrevKv (WithPrevKV above).
+					val = string(ev.PrevKv.Value)
+				}
+				callback(eventType, string(ev.Kv.Key), val, logger)
 			}
 		}
 	}()

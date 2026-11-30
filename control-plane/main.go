@@ -108,7 +108,14 @@ func HandleRoutingWatchEvent(
 		//r.DumpGraph(logPre)
 
 	case "DELETE":
-		r.RemoveNode(tel.PublicIP, logPre)
+		ip := tel.PublicIP
+		if ip == "" {
+			// Defensive fallback: derive the IP from the key when the event
+			// carried no value, otherwise RemoveNode("") deletes nothing and
+			// dead nodes stay in the graph forever.
+			ip = strings.TrimPrefix(key, "/routing/")
+		}
+		r.RemoveNode(ip, logPre)
 		//r.DumpGraph(logPre)
 
 	default:
@@ -155,8 +162,9 @@ func main() {
 	logger1 := slog.New(&SourceHandler{handler: baseHandler1})
 
 	// 4. Set as global logger (optional, effective across the entire project)
+	// Only one default: logger1 (envoy.log) is passed explicitly where needed;
+	// calling SetDefault twice made the envoy logger swallow all app logs.
 	slog.SetDefault(logger)
-	slog.SetDefault(logger1)
 
 	// Init marker
 	logPre := "init"
@@ -196,6 +204,7 @@ func main() {
 		if err != nil {
 			logger.Error("Failed to start embedded etcd",
 				slog.String("pre", logPre), slog.Any("err", err))
+			return // etcdServer is nil here; continuing would panic on deferred Close
 		}
 		defer etcdServer.Close()
 	}
@@ -264,7 +273,12 @@ func main() {
 		slog.String("pre", logPre),
 		slog.String("storageDir", storageDir),
 	)
-	s, _ := storage.NewFileStorage(storageDir, 0, logPre, logger)
+	s, err := storage.NewFileStorage(storageDir, 0, logPre, logger)
+	if err != nil {
+		logger.Error("Failed to create file storage",
+			slog.String("pre", logPre), slog.Any("err", err))
+		return
+	}
 	queue := util.NewFixedQueue(20, logger)
 	go storage.CalcClusterWeightedAvg(s, 30*time.Second, cli, queue, logPre, logger)
 

@@ -111,11 +111,10 @@ func (s *Scaler) AutoScaling() {
 
 	node := s.Node
 	switch s.getState() {
-	case StateScalingUp:
-		s.logger.Info("Node is scaling up", slog.String("pre", pre))
-		return
-	case StateReleasing:
-		s.logger.Info("Node is releasing", slog.String("pre", pre))
+	case StateScalingUp, StateReleasing:
+		// Transient states: operations run synchronously under tryMu and
+		// resolve within the same tick, so skip if one is still in flight.
+		s.logger.Info("Node is in a transient state", slog.String("pre", pre))
 		return
 	case StateTriggered:
 		if s.now().Before(s.getRetainTime()) {
@@ -123,12 +122,23 @@ func (s *Scaler) AutoScaling() {
 				slog.String("pre", pre))
 			return
 		}
+		// Active retention expired: go dormant (VM kept, health off) with a
+		// fresh dormant retention window; re-evaluate on the next tick.
+		node.State = StateDormant
+		s.triggerDormant(VM{}, pre)
+		node.RetainTime = s.now().Add(s.Config.BaseRetentionTime)
+		s.logger.Info("Triggered retention expired, node changed to dormant", slog.String("pre", pre))
+		return
 	case StateDormant, StatePermanent:
 		if s.now().Before(s.getRetainTime()) {
+			// Within retention: stay dormant, but fresh volatility below may
+			// still re-activate the node (fast restart).
 			s.logger.Info("Node is dormant or permanent, retention is available",
 				slog.String("pre", pre))
 		} else {
-			s.logger.Info("Node is dormant or permanent, retention is not available",
+			// Retention expired: mark for release; a negative delta below can
+			// still re-activate before the VM is actually deleted.
+			s.logger.Info("Node is dormant or permanent, retention expired",
 				slog.String("pre", pre))
 			node.State = StateReleasing
 		}
@@ -163,10 +173,14 @@ func (s *Scaler) AutoScaling() {
 					node.State = StatePermanent
 				}
 			} else {
-				s.logger.Error("TriggerScalingFromInit failed", slog.String("pre", pre))
+				// Roll back so the next tick can retry; leaving StateScalingUp
+				// here used to wedge the FSM forever.
+				s.logger.Error("TriggerScalingFromInit failed, roll back to inactive", slog.String("pre", pre))
+				node.State = StateInactive
 			}
-		case StateDormant:
-			node.State = StateTriggered
+		case StateDormant, StateReleasing:
+			// Releasing here means dormancy expired but the VM is not deleted
+			// yet; fresh volatility re-activates it instead of releasing.
 			if s.triggerScalingFromDormant(VM{}, pre) {
 				node.State = StateTriggered
 				node.ScaleHistory = append(node.ScaleHistory, ScaleEvent{Time: s.now(), Amount: 1})
@@ -188,21 +202,16 @@ func (s *Scaler) AutoScaling() {
 		return
 	}
 
-	// If scaling not triggered, handle based on current state
-	switch s.getState() {
-	case StateDormant, StatePermanent:
-		s.logger.Info("Node is dormant or permanent, retention is not available", slog.String("pre", pre))
-		node.State = StateReleasing
-		s.triggerRelease(VM{}, pre)
-		node.State = StateInactive
-	case StateScalingUp:
-		retain, _ := s.calculateRetention(pre)
-		node.RetainTime = retain
-		node.State = StateDormant
-		s.triggerDormant(VM{}, pre)
-		s.logger.Info("The state of node is changed to dormant from scaling up", slog.String("pre", pre))
-	default:
-		s.logger.Warn("Unhandled default case", slog.String("pre", pre))
+	// 4. No scale-up: release nodes whose dormancy/permanence expired.
+	if s.getState() == StateReleasing {
+		if s.triggerRelease(VM{}, pre) {
+			node.State = StateInactive
+		} else {
+			// Delete failed: keep the VM record and retry after a window
+			// instead of losing track of a running (billed) VM.
+			node.State = StateDormant
+			node.RetainTime = s.now().Add(s.Config.BaseRetentionTime)
+		}
 	}
 
 	s.scalerDump(pre+"-before-end", s.logger)
@@ -263,8 +272,9 @@ func (s *Scaler) triggerRelease(vm_ VM, pre string) bool {
 		vm = vm_
 	} else {
 		if len(s.Node.ScaledVMs) <= 0 {
-			s.logger.Error("No scaled VMs found", slog.String("pre", pre))
-			return false
+			// Nothing to release: treat as success so the FSM can move on.
+			s.logger.Info("No scaled VMs to release", slog.String("pre", pre))
+			return true
 		}
 		vm = s.Node.ScaledVMs[0]
 	}
@@ -273,10 +283,20 @@ func (s *Scaler) triggerRelease(vm_ VM, pre string) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
 	defer cancel()
 
-	err := s.Interface.Operate.DeleteVM(ctx, vm.VMName, pre, logger)
-	if err != nil {
+	if err := s.Interface.Operate.DeleteVM(ctx, vm.VMName, pre, logger); err != nil {
 		s.logger.Error("DeleteVM failed", slog.String("pre", pre), slog.Any("err", err))
+		return false
 	}
+
+	// Forget the released VM so a later scale-up creates a fresh one instead
+	// of redeploying to a deleted instance.
+	kept := s.Node.ScaledVMs[:0]
+	for _, v := range s.Node.ScaledVMs {
+		if v.VMName != vm.VMName {
+			kept = append(kept, v)
+		}
+	}
+	s.Node.ScaledVMs = kept
 
 	// Update envoy configuration
 	if _, err := sendAddTargetIpsRequest([]em.EnvoyTargetAddr{{IP: vm.PublicIP, Port: 8095}},
@@ -406,11 +426,20 @@ func (s *Scaler) createVM(ctx context.Context, pre string, logger *slog.Logger) 
 	var password string
 
 	// 1. Creating VM
-	if instance, err := s.Interface.Operate.CreateVM(ctx, vmName, pre, logger); err != nil {
+	instance, err := s.Interface.Operate.CreateVM(ctx, vmName, pre, logger)
+	if err != nil {
 		return VM{}, err
-	} else if instance != nil {
-		vmName = instance.(vultr.CreateInstanceResp).Instance.ID
-		password = instance.(vultr.CreateInstanceResp).Instance.DefaultPassword
+	}
+	// Provider-specific result: vultr returns CreateInstanceResp (ID +
+	// password), AWS returns the instance ID string, GCP returns nil (the
+	// instance name is the label generated above). The old unconditional
+	// vultr type assertion panicked for AWS.
+	switch v := instance.(type) {
+	case vultr.CreateInstanceResp:
+		vmName = v.Instance.ID
+		password = v.Instance.DefaultPassword
+	case string:
+		vmName = v
 	}
 	logger.Info("Waiting for VM startup & public IP", slog.String("pre", pre), slog.String("VM", vmName))
 
@@ -419,7 +448,6 @@ func (s *Scaler) createVM(ctx context.Context, pre string, logger *slog.Logger) 
 		pollInterval = 10 * time.Second
 	)
 	var ip string
-	var err error
 	timeout := time.After(totalTimeout)
 	ticker := time.NewTicker(pollInterval)
 	defer ticker.Stop()
@@ -514,7 +542,9 @@ func (s *Scaler) triggerScalingFromInit(n int, vm_ VM, pre string, logger *slog.
 	} else {
 		if len(s.Node.ScaledVMs) == 0 {
 			s.logger.Info("Crete new VM", slog.String("pre", pre))
-			ctx, cancel := context.WithTimeout(context.Background(), 1*time.Minute)
+			// Must outlive createVM's 2-minute public-IP polling window;
+			// the old 1-minute ctx always expired first.
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			vm, err = s.createVM(ctx, pre, logger)
 			if err != nil {

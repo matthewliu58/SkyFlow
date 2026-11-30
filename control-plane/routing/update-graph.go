@@ -79,9 +79,14 @@ func (g *GraphManager) RemoveNode(id, logPre string) {
 	// Delete node
 	delete(g.nodes, id)
 
-	// Delete all edges related to this node
+	// Delete all edges related to this node. Edge endpoints are the split
+	// virtual nodes ("ip-1"/"ip-2"), so match all forms; comparing against
+	// the bare IP alone never matched and left stale edges behind.
+	in, out := InNode(id), OutNode(id)
 	for key, e := range g.edges {
-		if e.SourceIp == id || e.DestinationIp == id {
+		if e.SourceIp == id || e.DestinationIp == id ||
+			e.SourceIp == in || e.DestinationIp == in ||
+			e.SourceIp == out || e.DestinationIp == out {
 			delete(g.edges, key)
 		}
 	}
@@ -131,7 +136,7 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 
 	oldLine, ok := g.edges[newLine]
 	if ok {
-		oldLine.EdgeWeight = r
+		oldLine.UpdateWeight(r)
 	} else {
 		g.edges[newLine] = &Edge{
 			SourceIp:        in,
@@ -154,7 +159,7 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 
 			oldLine, ok := g.edges[newLine]
 			if ok {
-				oldLine.EdgeWeight = r
+				oldLine.UpdateWeight(r)
 			} else {
 				g.edges[newLine] = &Edge{
 					SourceIp:        out,
@@ -184,7 +189,7 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 
 		oldLine, ok := g.edges[newLine]
 		if ok {
-			oldLine.EdgeWeight = r
+			oldLine.UpdateWeight(r)
 		} else {
 			g.edges[newLine] = &Edge{
 				SourceIp:        out,
@@ -197,17 +202,19 @@ func (g *GraphManager) AddNode(node *storage.NetworkTelemetry, logPre string) {
 		//g.logger.Info("EdgeRisk", slog.String("pre", logPre), out+"->"+InNode(id), r)
 
 		pp_, _ := util.GetBandwidthPrice(other.Provider, other.Continent, node.Continent, g.logger)
-		//var ll_ float64 = 0
-		//if val, ok := node.LinksCongestion[id]; ok && val.PacketLoss > 0 {
-		//	ll_ = val.PacketLoss
-		//}
+		// Reverse direction uses the OTHER node's measured loss toward us,
+		// not our loss toward it (A->B and B->A link quality differs).
+		var ll_ float64 = 0
+		if val, ok := other.LinksCongestion[node.PublicIP]; ok && val.PacketLoss > 0 {
+			ll_ = val.PacketLoss
+		}
 		// Existing node out -> new node in
 		newLine = OutNode(id) + "->" + in
-		r = EdgeRisk(0, pp_, ll, logPre+"-"+newLine, g.logger)
+		r = EdgeRisk(0, pp_, ll_, logPre+"-"+newLine, g.logger)
 
 		oldLine, ok = g.edges[newLine]
 		if ok {
-			oldLine.EdgeWeight = r
+			oldLine.UpdateWeight(r)
 		} else {
 			g.edges[newLine] = &Edge{
 				SourceIp:        OutNode(id),

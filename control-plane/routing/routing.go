@@ -89,17 +89,11 @@ func (g *GraphManager) Routing(endPoints EndPoints, pre string, logger *slog.Log
 		return RoutingInfo{}
 	}
 
-	// Output results
-	if len(bestPath) == 0 {
-		logger.Warn("No path found between continents", slog.String("pre", pre),
-			slog.String("startContinent", endPoints.Source.Region),
-			slog.String("endContinent", serverFull))
-	} else {
-		logger.Info("Shortest path found", slog.String("pre", pre),
-			slog.String("startContinent", endPoints.Source.Region),
-			slog.String("endContinent", serverFull),
-			slog.Any("path", bestPath), slog.Any("totalRisk", minCost))
-	}
+	// Output results (bestPath is non-empty here: the empty case returned above)
+	logger.Info("Shortest path found", slog.String("pre", pre),
+		slog.String("startContinent", endPoints.Source.Region),
+		slog.String("endContinent", serverFull),
+		slog.Any("path", bestPath), slog.Any("totalRisk", minCost))
 
 	var hops []string
 	hopMap := make(map[string]string)
