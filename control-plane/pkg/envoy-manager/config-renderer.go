@@ -30,6 +30,7 @@ layered_runtime:
             log_level: info
 
 static_resources:
+{{- if .TargetAddrs }}
   listeners:
 {{- range .Ports }}
 {{- if .Enabled }}
@@ -115,6 +116,13 @@ static_resources:
                       port_value: {{.Port}}
                   health_check_config:
                     port_value: {{.Port}}
+{{- end }}
+{{- else }}
+  # No backends: render an explicitly empty (but valid) static config.
+  # An empty lb_endpoints list would be rejected by Envoy, failing every
+  # scale-to-zero reload.
+  listeners: []
+  clusters: []
 {{- end }}
 `
 

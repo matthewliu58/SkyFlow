@@ -286,33 +286,10 @@ func (o *EnvoyOperator) UpdateGlobalTargetAddrs(targetAddrs []EnvoyTargetAddr,
 	logger.Info("UpdateGlobalTargetAddrs, old config",
 		slog.String("pre", pre), slog.String("config", string(b)))
 
-	// Update backend addresses
-	//o.GlobalCfg.TargetAddrs = append(o.GlobalCfg.TargetAddrs, targetAddrs...)
-
-	targetAddrMap := make(map[string]EnvoyTargetAddr)
-	for _, v := range o.GlobalCfg.TargetAddrs {
-		targetAddrMap[v.IP] = v
-	}
-	if action == "add" {
-		for _, v := range targetAddrs {
-			if _, exist := targetAddrMap[v.IP]; !exist {
-				o.GlobalCfg.TargetAddrs = append(o.GlobalCfg.TargetAddrs, v)
-			}
-		}
-	} else if action == "del" {
-		o.GlobalCfg.TargetAddrs = []EnvoyTargetAddr{}
-
-		delAddrMap := make(map[string]EnvoyTargetAddr)
-		for _, v_ := range targetAddrs {
-			delAddrMap[v_.IP] = v_
-		}
-
-		for _, v := range targetAddrMap {
-			if _, exist := delAddrMap[v.IP]; !exist {
-				o.GlobalCfg.TargetAddrs = append(o.GlobalCfg.TargetAddrs, v)
-			}
-		}
-	}
+	// Snapshot for rollback: a failed render/reload must not leave memory
+	// and disk ahead of the running Envoy.
+	oldAddrs := append([]EnvoyTargetAddr(nil), o.GlobalCfg.TargetAddrs...)
+	o.GlobalCfg.TargetAddrs = applyTargetAction(o.GlobalCfg.TargetAddrs, targetAddrs, action)
 
 	b, _ = json.Marshal(o.GlobalCfg)
 	logger.Info("UpdateGlobalTargetAddrs, new config",
@@ -320,13 +297,14 @@ func (o *EnvoyOperator) UpdateGlobalTargetAddrs(targetAddrs []EnvoyTargetAddr,
 
 	// Render config
 	if err := RenderEnvoyYamlConfig(o.GlobalCfg, o.ConfigPath); err != nil {
+		o.rollbackTargetAddrs(oldAddrs, pre, logger)
 		return fmt.Errorf("render target addrs failed: %w", err)
 	}
 
 	logger.Info("RenderEnvoyYamlConfig success", slog.String("pre", pre))
 
-	err := o.HotReloadEnvoyConfig(pre, logger, logger1)
-	if err != nil {
+	if err := o.HotReloadEnvoyConfig(pre, logger, logger1); err != nil {
+		o.rollbackTargetAddrs(oldAddrs, pre, logger)
 		return fmt.Errorf("hot reload envoy config failed: %w", err)
 	}
 
@@ -334,6 +312,50 @@ func (o *EnvoyOperator) UpdateGlobalTargetAddrs(targetAddrs []EnvoyTargetAddr,
 	logger.Info("UpdateGlobalTargetAddrs, flag changed to true", slog.String("pre", pre))
 
 	return nil
+}
+
+// applyTargetAction computes the new target list. Pure function so the
+// add/del semantics are unit-testable without a running Envoy. Del keeps
+// the original order (the old map rebuild shuffled it on every call).
+func applyTargetAction(current, targets []EnvoyTargetAddr, action string) []EnvoyTargetAddr {
+	switch action {
+	case "add":
+		existing := make(map[string]bool, len(current))
+		for _, v := range current {
+			existing[v.IP] = true
+		}
+		out := append([]EnvoyTargetAddr(nil), current...)
+		for _, v := range targets {
+			if !existing[v.IP] {
+				out = append(out, v)
+				existing[v.IP] = true
+			}
+		}
+		return out
+	case "del":
+		del := make(map[string]bool, len(targets))
+		for _, v := range targets {
+			del[v.IP] = true
+		}
+		out := make([]EnvoyTargetAddr, 0, len(current))
+		for _, v := range current {
+			if !del[v.IP] {
+				out = append(out, v)
+			}
+		}
+		return out
+	default:
+		return current
+	}
+}
+
+// rollbackTargetAddrs restores the previous list and re-renders it so disk
+// matches the running Envoy again. Caller holds o.mu.
+func (o *EnvoyOperator) rollbackTargetAddrs(old []EnvoyTargetAddr, pre string, logger *slog.Logger) {
+	o.GlobalCfg.TargetAddrs = old
+	if err := RenderEnvoyYamlConfig(o.GlobalCfg, o.ConfigPath); err != nil {
+		logger.Error("Rollback render failed", slog.String("pre", pre), slog.Any("err", err))
+	}
 }
 
 // GetCurrentConfig gets current config (read lock, no data modification)
@@ -385,6 +407,8 @@ func (o *EnvoyOperator) StartFirstEnvoy(pre string, logger, logger1 *slog.Logger
 		"--base-id", "1000",
 		"--log-level", "info",
 		"--log-path", EnvoyLog,
+		"--drain-time-s", "30",
+		"--parent-shutdown-time-s", "60",
 	)
 
 	// Log output
@@ -397,18 +421,10 @@ func (o *EnvoyOperator) StartFirstEnvoy(pre string, logger, logger1 *slog.Logger
 	//stdoutSlogWriter := &slogWriter{logger: logger1, stream: "stdout"}
 	//stderrSlogWriter := &slogWriter{logger: logger1, stream: "stderr"}
 
-	stdoutSlogWriter := NewEnvoyLogWriter(logger1, "stdout", os.Stdout)
-	stderrSlogWriter := NewEnvoyLogWriter(logger1, "stderr", os.Stderr)
-
-	// 2. Buffered to avoid blocking, wrapped as teeWriter for dual output
-	cmd.Stdout = &teeWriter{
-		console: os.Stdout,
-		slog:    bufio.NewWriter(stdoutSlogWriter),
-	}
-	cmd.Stderr = &teeWriter{
-		console: os.Stderr,
-		slog:    bufio.NewWriter(stderrSlogWriter),
-	}
+	// NewEnvoyLogWriter already tees console + slog; wrapping it in another
+	// teeWriter printed every Envoy log line twice on the console.
+	cmd.Stdout = NewEnvoyLogWriter(logger1, "stdout", os.Stdout)
+	cmd.Stderr = NewEnvoyLogWriter(logger1, "stderr", os.Stderr)
 
 	// Start process
 	logger.Info("Starting Envoy for the first time (epoch=0)", slog.String("pre", pre))
@@ -416,10 +432,10 @@ func (o *EnvoyOperator) StartFirstEnvoy(pre string, logger, logger1 *slog.Logger
 		return fmt.Errorf("start failed: %w", err)
 	}
 
-	// Verify process is alive
-	time.Sleep(1 * time.Second)
-	if !isProcessAlive(cmd.Process.Pid) {
-		return errors.New("Envoy exited immediately after startup")
+	// Fail-fast readiness poll: a bad config kills Envoy within a few hundred
+	// ms; detect it in one interval instead of after a blind sleep.
+	if err := waitProcessAlive(cmd.Process.Pid, 1*time.Second, 100*time.Millisecond); err != nil {
+		return fmt.Errorf("Envoy exited immediately after startup: %w", err)
 	}
 
 	// Initialize epoch file
@@ -465,6 +481,10 @@ func (o *EnvoyOperator) HotReloadEnvoyConfig(pre string, logger, logger1 *slog.L
 		"--base-id", "1000",
 		"--log-level", "info",
 		"--log-path", EnvoyLog,
+		// Bound the old process drain: the 600s default piled up draining
+		// processes when reloads happen every scaling tick.
+		"--drain-time-s", "30",
+		"--parent-shutdown-time-s", "60",
 	)
 
 	// Log output
@@ -477,28 +497,21 @@ func (o *EnvoyOperator) HotReloadEnvoyConfig(pre string, logger, logger1 *slog.L
 	//stdoutSlogWriter := &slogWriter{logger: logger1, stream: "stdout"}
 	//stderrSlogWriter := &slogWriter{logger: logger1, stream: "stderr"}
 
-	stdoutSlogWriter := NewEnvoyLogWriter(logger1, "stdout", os.Stdout)
-	stderrSlogWriter := NewEnvoyLogWriter(logger1, "stderr", os.Stderr)
-
-	// 2. Buffered to avoid blocking, wrapped as teeWriter for dual output
-	cmd.Stdout = &teeWriter{
-		console: os.Stdout,
-		slog:    bufio.NewWriter(stdoutSlogWriter),
-	}
-	cmd.Stderr = &teeWriter{
-		console: os.Stderr,
-		slog:    bufio.NewWriter(stderrSlogWriter),
-	}
+	// NewEnvoyLogWriter already tees console + slog; wrapping it in another
+	// teeWriter printed every Envoy log line twice on the console.
+	cmd.Stdout = NewEnvoyLogWriter(logger1, "stdout", os.Stdout)
+	cmd.Stderr = NewEnvoyLogWriter(logger1, "stderr", os.Stderr)
 
 	// Start new process
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("failed to start new Envoy: %w", err)
 	}
 
-	// Verify new process is alive
-	time.Sleep(2 * time.Second)
-	if !isProcessAlive(cmd.Process.Pid) {
-		return fmt.Errorf("new Envoy process exited immediately after startup (PID: %d)", cmd.Process.Pid)
+	// Fail-fast readiness poll. Admin /ready is deliberately NOT used: during
+	// hot restart the OLD process still answers LIVE on the shared admin
+	// socket, a false positive before the new process validates its config.
+	if err := waitProcessAlive(cmd.Process.Pid, 2*time.Second, 200*time.Millisecond); err != nil {
+		return fmt.Errorf("new Envoy process exited immediately after startup (PID: %d): %w", cmd.Process.Pid, err)
 	}
 
 	// Wait for new process in background (prevent zombies)
@@ -524,8 +537,8 @@ func (o *EnvoyOperator) HotReloadEnvoyConfig(pre string, logger, logger1 *slog.L
 
 // IsEnvoyRunning checks if Envoy is running
 func (o *EnvoyOperator) IsEnvoyRunning() bool {
-	//cmd := exec.Command("pgrep", "-u", "matth", "envoy")
-	cmd := exec.Command("pgrep", "envoy")
+	// Exact match: the loose "envoy" pattern also matched unrelated processes.
+	cmd := exec.Command("pgrep", "-x", "envoy")
 	output, err := cmd.Output()
 	if err != nil {
 		return false
@@ -544,4 +557,19 @@ func isProcessAlive(pid int) bool {
 		return false
 	}
 	return true
+}
+
+// waitProcessAlive returns nil only if the process stays alive for the whole
+// window; a crash is reported within one poll interval.
+func waitProcessAlive(pid int, window, interval time.Duration) error {
+	deadline := time.Now().Add(window)
+	for {
+		if !isProcessAlive(pid) {
+			return fmt.Errorf("process %d is not alive", pid)
+		}
+		if !time.Now().Before(deadline) {
+			return nil
+		}
+		time.Sleep(interval)
+	}
 }
