@@ -189,12 +189,27 @@ Environment variables (defaults in parentheses):
 | `MULTI_THREAD_STREAMS`  | 4       | parallel streams per large file         |
 | `S3_UPLOAD_CONCURRENCY` | 8       | concurrent S3 multipart parts           |
 | `S3_CHUNK_SIZE`         | 64M     | S3 multipart chunk size                 |
+| `BW_LIMIT`              | *(unset)* | aggregate `--bwlimit`, e.g. `50M`     |
 | `OUT`                   | `result.json` next to the script | report path    |
 
 Example: `TRANSFERS=32 MULTI_THREAD_STREAMS=8 ./migrate.sh s3:a gcs:b`
 
 Set `TRANSFERS` and `MULTI_THREAD_STREAMS` high enough to saturate the host's
 uplink — otherwise the baseline looks artificially slow and flatters SkyFlow.
+
+### Rate cap
+
+`BW_LIMIT` is passed straight to `rclone --bwlimit`, which throttles the
+**aggregate** of all transfers (not per stream):
+
+```bash
+BW_LIMIT=50M ./migrate.sh s3:src-bucket/prefix gcs:dst-bucket/prefix
+```
+
+rclone counts `k`/`M`/`G` as 1024-based, so `50M` is 50 MiB/s (~52.4 MB/s). The
+report keeps the raw string in `bwlimit` so the unit is never ambiguous. To
+compare against skyplane-sim at the same ceiling, pair `BW_LIMIT=50M` with
+`--max-rate-mbps 52` (or convert exactly: `X MB/s ≈ X*0.954 M`).
 
 ## 6. Output
 
@@ -206,11 +221,14 @@ two are directly comparable:
   "tool": "rclone",
   "src": "s3:src-bucket/prefix",
   "dst": "gcs:dst-bucket/prefix",
+  "bwlimit": "50M",
   "total_bytes": 41943040,
   "elapsed_s": 12,
   "throughput_MBps": 3.4953
 }
 ```
+
+`bwlimit` echoes `BW_LIMIT` (or `null` when the run was uncapped).
 
 Bytes are parsed from rclone's final `Transferred: X / Y` stats line; if the
 log format changes, the script falls back to `rclone size` on the
@@ -228,6 +246,11 @@ Run all three baselines over the same dataset and endpoints:
 3. SkyFlow -> throughput measured from client-plugin / data-proxy logs
 
 Compare `throughput_MBps` (MB/s) and `elapsed_s`.
+
+For a fixed-rate comparison rather than a link-ceiling one, give every tool the
+same aggregate cap and quote the cap field from each report (`bwlimit` here,
+`max_rate_MBps` in the skyplane-sim report). Remember the unit difference noted
+in section 5: rclone `M` is MiB.
 
 ## 8. Troubleshooting
 

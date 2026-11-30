@@ -12,7 +12,7 @@
 #   ./migrate.sh --local-demo          # no credentials needed, local dir copy
 #
 # Tunables (env vars): TRANSFERS CHECKERS MULTI_THREAD_STREAMS
-#                     S3_UPLOAD_CONCURRENCY S3_CHUNK_SIZE OUT
+#                     S3_UPLOAD_CONCURRENCY S3_CHUNK_SIZE OUT BW_LIMIT
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -22,10 +22,14 @@ CHECKERS="${CHECKERS:-32}"
 MULTI_THREAD_STREAMS="${MULTI_THREAD_STREAMS:-4}"
 S3_UPLOAD_CONCURRENCY="${S3_UPLOAD_CONCURRENCY:-8}"
 S3_CHUNK_SIZE="${S3_CHUNK_SIZE:-64M}"
+# Aggregate bandwidth cap in rclone's own syntax (e.g. 50M). Empty = unlimited.
+# rclone counts k/M/G as 1024-based, so "100M" is 100 MiB/s (~104.9 MB/s); the
+# report keeps the raw string next to bwlimit_MBps to avoid unit ambiguity.
+BW_LIMIT="${BW_LIMIT:-}"
 OUT="${OUT:-$SCRIPT_DIR/result.json}"
 
 usage() {
-    sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 1
 }
 
@@ -81,30 +85,43 @@ check_remote "$DST"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rclone-migrate.XXXXXX")"
 LOG="$WORK_DIR/rclone.log"
 echo "copying: $SRC -> $DST (transfers=$TRANSFERS checkers=$CHECKERS)" >&2
+[[ -n "$BW_LIMIT" ]] && echo "bwlimit: $BW_LIMIT (aggregate, rclone syntax)" >&2
 echo "log: $LOG" >&2
 
 start_ts=$(date +%s)
-rclone copy "$SRC" "$DST" \
-    --transfers "$TRANSFERS" \
-    --checkers "$CHECKERS" \
-    --multi-thread-streams "$MULTI_THREAD_STREAMS" \
-    --multi-thread-cutoff 64M \
-    --s3-upload-concurrency "$S3_UPLOAD_CONCURRENCY" \
-    --s3-chunk-size "$S3_CHUNK_SIZE" \
-    --checksum \
-    --stats 5s \
-    --stats-one-line \
-    --log-file "$LOG" \
-    --log-level INFO
+# Extra flags (e.g. --bwlimit) are appended here: bash 3.2 on macOS aborts on an
+# empty "${arr[@]}" under `set -u`, so an optional-argument array is unsafe.
+copy_with() {
+    rclone copy "$SRC" "$DST" \
+        --transfers "$TRANSFERS" \
+        --checkers "$CHECKERS" \
+        --multi-thread-streams "$MULTI_THREAD_STREAMS" \
+        --multi-thread-cutoff 64M \
+        --s3-upload-concurrency "$S3_UPLOAD_CONCURRENCY" \
+        --s3-chunk-size "$S3_CHUNK_SIZE" \
+        --checksum \
+        --stats 5s \
+        --stats-one-line \
+        --log-file "$LOG" \
+        --log-level INFO \
+        "$@"
+}
+
+if [[ -n "$BW_LIMIT" ]]; then
+    copy_with --bwlimit "$BW_LIMIT"
+else
+    copy_with
+fi
 end_ts=$(date +%s)
 elapsed=$((end_ts - start_ts))
 
 # Total bytes: prefer the final "Transferred: X / Y" line in the rclone log,
 # fall back to `rclone size` on DST (counts pre-existing files too).
-python3 - "$LOG" "$DST" "$SRC" "$elapsed" "$OUT" <<'PYEOF'
+python3 - "$LOG" "$DST" "$SRC" "$elapsed" "$OUT" "$BW_LIMIT" <<'PYEOF'
 import json, re, subprocess, sys
 
 log_path, dst, src, elapsed, out = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
+bwlimit = sys.argv[6] if len(sys.argv) > 6 else ""
 
 UNITS = {
     "B": 1, "KB": 1e3, "MB": 1e6, "GB": 1e9, "TB": 1e12, "PB": 1e15,
@@ -132,6 +149,7 @@ report = {
     "tool": "rclone",
     "src": src,
     "dst": dst,
+    "bwlimit": bwlimit or None,
     "total_bytes": bytes_transferred,
     "elapsed_s": elapsed,
     "throughput_MBps": round(bytes_transferred / elapsed / 1e6, 4) if elapsed > 0 else None,
