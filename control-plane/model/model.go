@@ -99,11 +99,10 @@ type ApiResponse struct {
 
 // QueueInfo queue / congestion info (fetched from proxy)
 type QueueInfo struct {
-	ActiveConnections int64   `json:"active_connections"` // Current active connections
-	TotalMem          int64   `json:"total_mem"`          // Machine total memory (bytes)
-	ProcessMem        int64   `json:"process_mem"`        // Current process memory usage (bytes)
-	AvgCachePerConn   float64 `json:"avg_cache_per_conn"` // Average cache per connection (bytes)
-	CacheUsageRatio   float64 `json:"cache_usage_ratio"`  // Cache usage ratio [0,1]
+	ActiveConnections int64   `json:"active_connections"` // Forwarded requests in flight
+	ProcessMem        int64   `json:"process_mem"`        // Proxy process RSS (bytes, diagnostic only)
+	StallRatio        float64 `json:"stall_ratio"`        // Blocked-write time / transfer time [0,1]
+	ThroughputBps     float64 `json:"throughput_bps"`     // Proxy write throughput over last window (bytes/s)
 }
 
 type ProbeTask struct {

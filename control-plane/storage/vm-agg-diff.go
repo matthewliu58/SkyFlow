@@ -28,8 +28,8 @@ import (
 
 // Node congestion metrics
 type NodeCongestionInfo struct {
-	AvgWeightedCache   float64   `json:"avg_weighted_cache"`   // Node weighted average congestion metric
-	TotalWeightedCache float64   `json:"total_weighted_cache"` // Node total weighted cache
+	AvgWeightedCache   float64   `json:"avg_weighted_cache"`   // Connection-weighted stall (backpressure) ratio [0,1]
+	TotalWeightedCache float64   `json:"total_weighted_cache"` // Σ(active_conn × stall_ratio)
 	TotalActiveConn    float64   `json:"total_active_conn"`    // Node total active connections
 	VMCount            int       `json:"vm_count"`             // Node VM count
 	CalculateTime      time.Time `json:"calculate_time"`       // Calculation time
@@ -64,14 +64,6 @@ func CalcClusterWeightedAvg(fs *FileStorage, interval time.Duration,
 	logger.Info("Periodic weighted calculation started", slog.String("pre", logPre),
 		slog.Duration("interval", interval), slog.String("storageDir", fs.storageDir))
 
-	// Temporary link stats struct with json tags for JSON parsing/serialization
-	type linksCongestion struct {
-		TargetIP         string          `json:"target_ip"`
-		PacketLosses     []float64       `json:"packet_losses"`     // Use packet_loss for single value, packet_losses for array
-		AverageLatencies []float64       `json:"average_latencies"` // Use average_latency for single value, average_latencies for array
-		ProbeTask        model.ProbeTask `json:"probe_task"`
-	}
-
 	// 3. Infinite loop, periodically trigger core logic (reuse GetAll())
 	for {
 		// Wait for ticker signal, execute calculation at interval
@@ -79,87 +71,21 @@ func CalcClusterWeightedAvg(fs *FileStorage, interval time.Duration,
 
 		logPre := util.GenerateRandomLetters(5)
 
-		// 4. Reuse GetAll() to fetch all VMReport data
+		// 4. Reuse GetAll() to fetch all VMReport data (latest per VM)
 		allReports, err := fs.GetAll(logPre)
 		if err != nil {
 			logger.Warn("GetAll failed, skipping this calculation", slog.String("pre", logPre), slog.Any("err", err))
 			continue
 		}
 
-		// 5. Initialize stats variables, execute core calculation
-		var (
-			totalWeightedCache float64 // Total weighted cache: Σ(ActiveConnections*AvgCachePerConn)
-			totalActiveConn    float64 // Total active connections: Σ(ActiveConnections)
-			totalLinksCong     map[string]linksCongestion
-		)
-		totalLinksCong = make(map[string]linksCongestion)
-
-		// 6. Iterate GetAll() results, accumulate stats
-		for _, report := range allReports {
-			activeConn := float64(report.Queue.ActiveConnections)
-			avgCache := report.Queue.AvgCachePerConn
-			totalWeightedCache += activeConn * avgCache
-			totalActiveConn += activeConn
-			// Copy probe tasks
-			for _, v := range report.Link {
-				if _, ok := totalLinksCong[v.TargetIP]; !ok {
-					t := linksCongestion{}
-					t.TargetIP = v.TargetIP
-					t.ProbeTask = v.Target
-					totalLinksCong[t.TargetIP] = t
-				}
-			}
-			// Process links
-			for _, v := range report.Link {
-				t := totalLinksCong[v.TargetIP]
-				t.PacketLosses = append(t.PacketLosses, v.PacketLoss)
-				t.AverageLatencies = append(t.AverageLatencies, v.AverageLatency)
-				totalLinksCong[v.TargetIP] = t
-			}
-		}
-		logger.Info("totalLinksCong info", slog.String("pre", logPre), slog.Any("data", totalLinksCong))
-
-		// 7. Avoid division by zero, output calculation result
-		var avgWeightedCache float64 = 0
-		if totalActiveConn <= 0 {
-			logger.Info("Total active connections is 0, skip average calculation", slog.String("pre", logPre))
-			totalWeightedCache = 0
-		} else {
-			avgWeightedCache = totalWeightedCache / totalActiveConn
-		}
-
-		// Simple average calculation
-		linkMap := make(map[string]LinkCongestionInfo)
-		for k, vs := range totalLinksCong {
-			var avgLoss float64 = 0
-			for _, v := range vs.PacketLosses {
-				avgLoss += v
-			}
-			if avgLoss != 0 && len(vs.PacketLosses) > 0 {
-				avgLoss = avgLoss / float64(len(vs.PacketLosses))
-			}
-
-			var avgLatency float64 = 0
-			for _, v := range vs.AverageLatencies {
-				avgLatency += v
-			}
-			if avgLatency != 0 && len(vs.AverageLatencies) > 0 {
-				avgLatency = avgLatency / float64(len(vs.AverageLatencies))
-			}
-
-			linkMap[k] = LinkCongestionInfo{TargetIP: k, PacketLoss: avgLoss,
-				Target: vs.ProbeTask, AverageLatency: avgLatency}
-		}
+		// 5. Aggregate node congestion and per-link averages (pure helper, unit-tested)
+		nodeCong, linkMap := aggregateReports(allReports)
+		logger.Info("Aggregated congestion", slog.String("pre", logPre),
+			slog.Any("node", nodeCong), slog.Any("links", linkMap))
 
 		// Populate result struct
 		result := NetworkTelemetry{
-			NodeCongestion: NodeCongestionInfo{
-				AvgWeightedCache:   avgWeightedCache,
-				TotalWeightedCache: totalWeightedCache,
-				TotalActiveConn:    totalActiveConn,
-				VMCount:            len(allReports),
-				CalculateTime:      time.Now(),
-			},
+			NodeCongestion:  nodeCong,
 			LinksCongestion: linkMap,
 			PublicIP:        util.Config_.Node.IP.Public,
 			Provider:        util.Config_.Node.Provider,
@@ -187,4 +113,75 @@ func CalcClusterWeightedAvg(fs *FileStorage, interval time.Duration,
 
 		logger.Info("Periodic calculation completed", slog.String("pre", logPre), slog.String("data", string(jsonData)))
 	}
+}
+
+// aggregateReports computes node congestion and per-link averages from the
+// latest report of each VM. Node congestion uses the proxy StallRatio ([0,1],
+// blocked-write time / transfer time): EdgeRisk and the scaling FSM compare
+// these values against ratio thresholds, so the signal must be a true ratio,
+// not a byte quantity like process RSS.
+func aggregateReports(allReports []*model.VMReport) (NodeCongestionInfo, map[string]LinkCongestionInfo) {
+	// Temporary per-link accumulator
+	type linksCongestion struct {
+		TargetIP         string
+		PacketLosses     []float64
+		AverageLatencies []float64
+		ProbeTask        model.ProbeTask
+	}
+
+	var (
+		totalWeightedCache float64 // Σ(ActiveConnections × StallRatio)
+		totalActiveConn    float64 // Σ(ActiveConnections)
+	)
+	totalLinksCong := make(map[string]linksCongestion)
+
+	for _, report := range allReports {
+		activeConn := float64(report.Queue.ActiveConnections)
+		totalWeightedCache += activeConn * report.Queue.StallRatio
+		totalActiveConn += activeConn
+		for _, v := range report.Link {
+			t := totalLinksCong[v.TargetIP]
+			t.TargetIP = v.TargetIP
+			t.ProbeTask = v.Target
+			t.PacketLosses = append(t.PacketLosses, v.PacketLoss)
+			t.AverageLatencies = append(t.AverageLatencies, v.AverageLatency)
+			totalLinksCong[v.TargetIP] = t
+		}
+	}
+
+	// Avoid division by zero
+	var avgWeightedCache float64
+	if totalActiveConn > 0 {
+		avgWeightedCache = totalWeightedCache / totalActiveConn
+	} else {
+		totalWeightedCache = 0
+	}
+
+	// Simple average per link across reporting VMs
+	linkMap := make(map[string]LinkCongestionInfo, len(totalLinksCong))
+	for k, vs := range totalLinksCong {
+		var avgLoss, avgLatency float64
+		for _, v := range vs.PacketLosses {
+			avgLoss += v
+		}
+		if len(vs.PacketLosses) > 0 {
+			avgLoss /= float64(len(vs.PacketLosses))
+		}
+		for _, v := range vs.AverageLatencies {
+			avgLatency += v
+		}
+		if len(vs.AverageLatencies) > 0 {
+			avgLatency /= float64(len(vs.AverageLatencies))
+		}
+		linkMap[k] = LinkCongestionInfo{TargetIP: k, PacketLoss: avgLoss,
+			Target: vs.ProbeTask, AverageLatency: avgLatency}
+	}
+
+	return NodeCongestionInfo{
+		AvgWeightedCache:   avgWeightedCache,
+		TotalWeightedCache: totalWeightedCache,
+		TotalActiveConn:    totalActiveConn,
+		VMCount:            len(allReports),
+		CalculateTime:      time.Now(),
+	}, linkMap
 }

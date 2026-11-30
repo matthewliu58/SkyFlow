@@ -100,19 +100,18 @@ type ApiResponse struct {
 
 // QueueInfo queue / congestion info (fetched from proxy)
 type QueueInfo struct {
-	ActiveConnections int64   `json:"active_connections"` // Current active connections
-	TotalMem          int64   `json:"total_mem"`          // Machine total memory (bytes)
-	ProcessMem        int64   `json:"process_mem"`        // Current process memory usage (bytes)
-	AvgCachePerConn   float64 `json:"avg_cache_per_conn"` // Average cache per connection (bytes)
-	CacheUsageRatio   float64 `json:"cache_usage_ratio"`  // Cache usage ratio [0,1]
+	ActiveConnections int64   `json:"active_connections"` // Forwarded requests in flight
+	ProcessMem        int64   `json:"process_mem"`        // Proxy process RSS (bytes, diagnostic only)
+	StallRatio        float64 `json:"stall_ratio"`        // Blocked-write time / transfer time [0,1]
+	ThroughputBps     float64 `json:"throughput_bps"`     // Proxy write throughput over last window (bytes/s)
 }
 
 // LinkInfo link / path info (from probing results)
 type LinkInfo struct {
-	TargetIP       string            `json:"target_ip"`        // Target node IP
-	Target         probing.ProbeTask `json:"target"`           // Probe task reference
-	PacketLoss     float64           `json:"packet_loss"`      // Packet loss rate (percentage)
-	WeightedCache  float64           `json:"weighted_cache"`   // Link cache status (optional)
-	AverageLatency float64           `json:"average_latency"`  // Average latency (milliseconds)
-	BandwidthUsage float64           `json:"bandwidth_usage"`  // Bandwidth utilization (optional, percentage)
+	TargetIP       string            `json:"target_ip"`       // Target node IP
+	Target         probing.ProbeTask `json:"target"`          // Probe task reference
+	PacketLoss     float64           `json:"packet_loss"`     // Packet loss rate (percentage)
+	WeightedCache  float64           `json:"weighted_cache"`  // Link cache status (optional)
+	AverageLatency float64           `json:"average_latency"` // Average latency (milliseconds)
+	BandwidthUsage float64           `json:"bandwidth_usage"` // Bandwidth utilization (optional, percentage)
 }

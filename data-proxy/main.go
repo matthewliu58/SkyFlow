@@ -7,6 +7,7 @@ import (
 	"data-proxy/queue"
 	"data-proxy/util"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -14,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -69,13 +69,32 @@ func (h *SourceHandler) WithGroup(name string) slog.Handler {
 	return &SourceHandler{handler: h.handler.WithGroup(name)}
 }
 
-// countingReader: wraps around io.Copy data path for statistics
-type countingReader struct {
-	r io.Reader
+// timingConn measures blocking time on outbound writes: a Write that takes
+// long means the downstream peer is not draining (TCP backpressure). This is
+// the real congestion signal — process RSS is dominated by runtime baseline
+// and misses kernel socket buffers entirely.
+type timingConn struct {
+	net.Conn
 }
 
-func (c *countingReader) Read(p []byte) (int, error) {
-	return c.r.Read(p)
+func (c *timingConn) Write(b []byte) (int, error) {
+	start := time.Now()
+	n, err := c.Conn.Write(b)
+	queue.RecordWrite(time.Since(start), n)
+	return n, err
+}
+
+// stallWriter measures blocking time on the response path back to the
+// previous hop / client (download-direction backpressure).
+type stallWriter struct {
+	w io.Writer
+}
+
+func (s *stallWriter) Write(p []byte) (int, error) {
+	start := time.Now()
+	n, err := s.w.Write(p)
+	queue.RecordWrite(time.Since(start), n)
+	return n, err
 }
 
 // Split x-hops string
@@ -110,6 +129,16 @@ func getClient(target string, scheme string) *http.Client {
 		IdleConnTimeout:     10 * time.Second,
 		ReadBufferSize:      queue.BufferSize * 1024,
 		WriteBufferSize:     queue.BufferSize * 1024,
+		// Wrap every outbound connection (also under TLS, which layers on top)
+		// so request-body uploads get backpressure timing too.
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			d := net.Dialer{Timeout: 10 * time.Second}
+			conn, err := d.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			return &timingConn{Conn: conn}, nil
+		},
 	}
 
 	if scheme == "https" {
@@ -203,6 +232,11 @@ func handler(logger *slog.Logger) http.HandlerFunc {
 
 		logger.Info("Forwarded request headers", slog.String("pre", pre), slog.Any("header", req.Header))
 
+		// Count the WHOLE forwarding lifetime: the upload body streams inside
+		// client.Do, so counting only the response copy missed upload traffic.
+		queue.TransferStart()
+		defer queue.TransferEnd()
+
 		resp, err := client.Do(req)
 		if err != nil {
 			http.Error(w, "Failed to forward request", ServerErrorCode)
@@ -220,10 +254,7 @@ func handler(logger *slog.Logger) http.HandlerFunc {
 		}
 		w.WriteHeader(resp.StatusCode)
 
-		// Count only during actual data forwarding
-		atomic.AddInt64(&queue.ActiveTransfers, 1)
-		_, err = io.Copy(w, &countingReader{r: resp.Body})
-		atomic.AddInt64(&queue.ActiveTransfers, -1)
+		_, err = io.Copy(&stallWriter{w: w}, resp.Body)
 
 		if err != nil {
 			logger.Error("Error copying response body", slog.String("pre", pre), slog.Any("err", err))
