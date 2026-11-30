@@ -38,3 +38,9 @@ vms:
 transfer:
   chunk_size_mb: 8          # aligned with skyplane defaults; S3 multipart parts must be >= 5MB except the last
   num_connections: 16       # parallel TCP connections per relay
+  # Aggregate send-rate cap in MB/s (10^6), shared by ALL connections and ALL
+  # objects: throttling happens at the src_gateway before a chunk goes on the
+  # wire, so no relay ever has to drop traffic. 0 = unlimited.
+  # Set this (or --max-rate-mbps) when comparing against rclone --bwlimit, so the
+  # two baselines run under the same rate ceiling.
+  max_rate_MBps: 0

@@ -83,3 +83,30 @@ def test_reject_unknown_role(tmp_path):
     )
     with pytest.raises(ValueError):
         load_config(path)
+
+
+def test_rate_cap_defaults_to_unlimited(tmp_path):
+    path = _write(
+        tmp_path,
+        "vms:\n  - {name: solo, host: 127.0.0.1, role: [src_gateway, dst_gateway, relay]}\n",
+    )
+    assert load_config(path).transfer.max_rate_MBps == 0.0
+
+
+def test_rate_cap_from_config(tmp_path):
+    path = _write(
+        tmp_path,
+        "vms:\n  - {name: solo, host: 127.0.0.1, role: [src_gateway, dst_gateway, relay]}\n"
+        "transfer: {max_rate_MBps: 25}\n",
+    )
+    assert load_config(path).transfer.max_rate_MBps == 25.0
+
+
+def test_reject_negative_rate_cap(tmp_path):
+    path = _write(
+        tmp_path,
+        "vms:\n  - {name: solo, host: 127.0.0.1, role: [src_gateway, dst_gateway, relay]}\n"
+        "transfer: {max_rate_MBps: -1}\n",
+    )
+    with pytest.raises(ValueError):
+        load_config(path)

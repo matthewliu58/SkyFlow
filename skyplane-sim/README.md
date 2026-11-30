@@ -28,7 +28,10 @@ baseline, not a reimplementation):
   config file** (any number of VMs, >= 1). No VM provisioning either --
   bring your own VMs.
 - Single overlay layer: `src_gateway -> relays -> dst_gateway`, one hop.
-- No TLS / E2EE / compression / bandwidth tiering.
+- No TLS / E2EE / compression. Bandwidth tiering is replaced by one optional
+  **aggregate** rate cap (`max_rate_MBps` / `--max-rate-mbps`): a token bucket
+  at the src_gateway throttles every connection and every object together, so
+  the wire rate is a knob you set instead of something a planner derives.
 - Destination buffers all chunks on disk, then uploads parts in parallel
   (S3 multipart / GCS compose) once complete.
 
@@ -75,8 +78,15 @@ ssh vm 'cd /opt/skyplane-sim && nohup python3 -m skyplane_sim.daemon \
 ```
 
 Flags: `--chunk-size-mb`, `--num-connections`, `--parallel-objects`,
-`--timeout`. The report contains total bytes, elapsed time, throughput
-(MB/s) and per-relay byte counts.
+`--max-rate-mbps`, `--timeout`. The report contains total bytes, elapsed time,
+throughput (MB/s), the applied `max_rate_MBps` (`null` when unlimited) and
+per-relay byte counts.
+
+`--max-rate-mbps N` caps the **aggregate** send rate at N MB/s (10^6 bytes/s);
+`0` disables throttling and the config file value applies when the flag is
+omitted. Because the bucket lives on the src_gateway and is shared by all
+worker threads, `--parallel-objects` and `--num-connections` cannot multiply
+the cap. It is the counterpart of rclone `--bwlimit`, which is also aggregate.
 
 ## Local demo (no cloud needed)
 
@@ -105,3 +115,9 @@ Use the same dataset and endpoints for all three tools and compare
 1. skyplane-sim: `--report report.json`
 2. rclone: `rclone-migration/result.json`
 3. SkyFlow: measured via client-plugin / data-proxy logs.
+
+To compare at a fixed rate instead of at the link ceiling, pass the same cap to
+every tool (skyplane-sim `--max-rate-mbps 50`, rclone `BW_LIMIT=50M`) and quote
+the `max_rate_MBps` / `bwlimit` field from each report. Without a cap the numbers
+are link-limited and rclone's TLS and this tool's plaintext TCP stop being
+comparable.

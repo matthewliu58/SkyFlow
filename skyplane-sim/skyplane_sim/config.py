@@ -31,6 +31,9 @@ class VMConfig:
 class TransferDefaults:
     chunk_size_mb: float = 8.0
     num_connections: int = 16
+    # Aggregate send-rate cap in MB/s (10^6) shared by all connections and all
+    # objects; 0 disables throttling. Stands in for Skyplane's bandwidth tiering.
+    max_rate_MBps: float = 0.0
 
 
 @dataclass
@@ -83,6 +86,7 @@ def load_config(path) -> Config:
         transfer=TransferDefaults(
             chunk_size_mb=float(transfer_raw.get("chunk_size_mb", 8.0)),
             num_connections=int(transfer_raw.get("num_connections", 16)),
+            max_rate_MBps=float(transfer_raw.get("max_rate_MBps", 0.0)),
         ),
     )
     _validate(config)
@@ -105,3 +109,5 @@ def _validate(config: Config) -> None:
         raise ValueError("chunk_size_mb must be positive")
     if config.transfer.num_connections < 1:
         raise ValueError("num_connections must be >= 1")
+    if config.transfer.max_rate_MBps < 0:
+        raise ValueError("max_rate_MBps must be >= 0 (0 = unlimited)")

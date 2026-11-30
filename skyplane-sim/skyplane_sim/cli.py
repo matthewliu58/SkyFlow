@@ -66,7 +66,17 @@ def transfer_one(src_vm, dst_vm, req, timeout_s, poll_interval=0.5):
         status = requests.get(_api(dst_vm, f"/transfers/{tid}"), timeout=30).json()
         dst = status.get("dst") or {}
         src = status.get("src") or {}
+        if src_vm.name != dst_vm.name:
+            # Each daemon only reports the transfers it owns, so the src side
+            # must be polled on the src_gateway when it is a different VM.
+            src = requests.get(_api(src_vm, f"/transfers/{tid}"), timeout=30).json().get("src") or {}
         if dst.get("state") == "done":
+            # dst can report done before the src side flushes its per-relay byte
+            # counters, which would leave bytes_per_relay null in the report;
+            # wait for src to settle as well.
+            if src.get("state") not in ("done", "error"):
+                time.sleep(poll_interval)
+                continue
             return {
                 "key": req["key"],
                 "dst_key": req["dst_key"],
@@ -91,6 +101,13 @@ def run(argv=None):
     parser.add_argument("--config", required=True, help="path to the YAML config file")
     parser.add_argument("--chunk-size-mb", type=float, default=None)
     parser.add_argument("--num-connections", type=int, default=None)
+    parser.add_argument(
+        "--max-rate-mbps",
+        type=float,
+        default=None,
+        help="aggregate send-rate cap in MB/s shared by all connections and objects "
+        "(0 = unlimited, default from config; comparable to rclone --bwlimit)",
+    )
     parser.add_argument("--parallel-objects", type=int, default=4, help="number of objects transferred in parallel")
     parser.add_argument("--timeout", type=float, default=3600, help="per-object transfer timeout in seconds")
     parser.add_argument("--report", default=None, help="path of the JSON report")
@@ -103,6 +120,13 @@ def run(argv=None):
     num_connections = (
         args.num_connections if args.num_connections is not None else config.transfer.num_connections
     )
+    max_rate_MBps = (
+        args.max_rate_mbps
+        if args.max_rate_mbps is not None
+        else config.transfer.max_rate_MBps
+    )
+    if max_rate_MBps < 0:
+        parser.error("--max-rate-mbps must be >= 0 (0 = unlimited)")
 
     src_desc, src_prefix = parse_endpoint(args.src)
     dst_desc, dst_prefix = parse_endpoint(args.dst)
@@ -116,6 +140,8 @@ def run(argv=None):
         print(f"no objects found under {args.src}", file=sys.stderr)
         return 1
     print(f"{len(objects)} objects, relays={[vm.name for vm in config.relays()]}", file=sys.stderr)
+    if max_rate_MBps > 0:
+        print(f"rate cap: {max_rate_MBps} MB/s (aggregate)", file=sys.stderr)
 
     t0 = time.time()
 
@@ -128,6 +154,7 @@ def run(argv=None):
             "dst_key": _dst_key(src_prefix, obj["key"], dst_prefix),
             "chunk_size_mb": chunk_size_mb,
             "num_connections": num_connections,
+            "max_rate_MBps": max_rate_MBps or None,
         }
         return transfer_one(src_vm, dst_vm, req, args.timeout)
 
@@ -142,6 +169,7 @@ def run(argv=None):
         "num_relays": len(config.relays()),
         "chunk_size_mb": chunk_size_mb,
         "num_connections": num_connections,
+        "max_rate_MBps": max_rate_MBps or None,
         "total_bytes": total_bytes,
         "elapsed_s": elapsed,
         "throughput_MBps": total_bytes / elapsed / 1e6 if elapsed > 0 else None,

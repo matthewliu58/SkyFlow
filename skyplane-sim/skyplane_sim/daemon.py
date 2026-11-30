@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from .chunk_store import ChunkStore
 from .config import load_config
-from .operators import RelaySender, TransferError
+from .operators import RelaySender, TokenBucket, TransferError
 from .protocol import OP_ACK, OP_CHUNK, ProtocolError, recv_frame, send_frame, sha256_hex
 from .storage import MB, make_store
 
@@ -40,7 +40,22 @@ class Daemon:
         self._lock = threading.Lock()
         self.src_transfers = {}
         self.dst_transfers = {}
+        # rate (MB/s) -> bucket shared by every transfer at that rate, so the cap
+        # stays aggregate even when the client runs objects in parallel
+        self._rate_buckets = {}
         self._forward_local = threading.local()
+
+    def _rate_limiter(self, rate_MBps):
+        """Return the shared limiter for this rate, or None when unlimited."""
+        rate = float(rate_MBps or 0)
+        if rate <= 0:
+            return None
+        with self._lock:
+            bucket = self._rate_buckets.get(rate)
+            if bucket is None:
+                bucket = TokenBucket(rate * MB)
+                self._rate_buckets[rate] = bucket
+            return bucket
 
     # ---------- src_gateway: read_object_store -> send ----------
 
@@ -61,7 +76,11 @@ class Daemon:
             size = store.size(key)
             chunk_size = max(1, int(float(req["chunk_size_mb"]) * MB))
             num_chunks = max(1, (size + chunk_size - 1) // chunk_size)
-            sender = RelaySender(self.relays, num_connections=int(req["num_connections"]))
+            sender = RelaySender(
+                self.relays,
+                num_connections=int(req["num_connections"]),
+                rate_limiter=self._rate_limiter(req.get("max_rate_MBps")),
+            )
             entry["total_bytes"] = size
             entry["num_chunks"] = num_chunks
 
