@@ -46,12 +46,11 @@ func NewCompose(
 	return c
 }
 
-// TODO: replace client-side merge with server-side Multipart Upload +
-// UploadPartCopy (CreateMultipartUpload -> UploadPartCopy per part ->
-// CompleteMultipartUpload). The current approach downloads all parts and
-// re-uploads via a single PutObject, which doubles traffic through the client
-// and fails for merged objects over the 5GB PutObject limit.
-// Deferred: no AWS/S3 upload use case yet.
+// Legacy client-side merge: every part is downloaded into a local temp file and
+// re-uploaded with a single PutObject, which doubles client traffic and caps the
+// merged object at the 5 GiB PutObject limit. It is kept unchanged as the
+// fallback for backends without UploadPartCopy; the server-side multipart merge
+// lives in compose-multipart.go and is selected via s3_compose_mode.
 func (c *Compose) ComposeFile(
 	ctx context.Context,
 	objectName string, // Final composed filename

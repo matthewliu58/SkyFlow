@@ -148,17 +148,21 @@ func InitInterface(directMode bool, us UploadStruct, logPrefix string, logger *s
 			logger.Error("Extract AWS Dest Params failed", slog.String("pre", logPrefix))
 			return fileOps
 		}
+		composeMode := ""
+		if config.Current != nil {
+			composeMode = config.Current.S3ComposeMode
+		}
 		if directMode {
 			fileOps.UploadFile = s3client.NewUpload(us.Proxy.LocalDir, awsCfg.BucketName, awsCfg.Region,
-				awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
-			fileOps.ComposeFile = s3.NewCompose(awsCfg.BucketName, awsCfg.Region,
 				awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
 		} else {
 			fileOps.UploadFile = s3.NewUpload(us.Proxy.LocalDir, awsCfg.BucketName, awsCfg.Region,
 				awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
-			fileOps.ComposeFile = s3.NewCompose(awsCfg.BucketName, awsCfg.Region,
-				awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
 		}
+		// Both modes share the same merge entry point; s3_compose_mode decides
+		// between server-side UploadPartCopy and the legacy client-side merge.
+		fileOps.ComposeFile = s3.NewComposeWithMode(composeMode, awsCfg.BucketName, awsCfg.Region,
+			awsCfg.AccessKey, awsCfg.SecretKey, awsCfg.Endpoint, awsCfg.UsePathStyle, logPrefix, logger)
 
 	case util.RemoteDisk:
 		chunkCfg := ExtractChunkFromInterface(us.Dest.Params, logPrefix, logger)

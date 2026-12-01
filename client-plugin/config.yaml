@@ -3,6 +3,13 @@ control_host: "http://127.0.0.1:8081"
 local_base_dir: "/root/storage/"
 gcp_service_account: "/root/gcp-service-account.json"
 
+# S3 分片合并方式（仅影响 dest.type=s3-cloud）
+#   multipart: 服务端 CreateMultipartUpload + UploadPartCopy，上限 5 TiB，
+#              客户端不再下载/重传数据（要求后端支持 UploadPartCopy）
+#   client:    旧的客户端合并（下载全部分片后用一次 PutObject 重传），单对象上限 5 GiB
+#   auto:      优先 multipart，后端不支持时自动降级到 client（留空即 auto）
+s3_compose_mode: "auto"
+
 # SSH配置（远端文件读取用）
 #ssh:
 #  user: "root"

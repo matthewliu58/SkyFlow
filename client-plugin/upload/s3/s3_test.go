@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,20 +23,117 @@ func testLogger() *slog.Logger {
 }
 
 // fakeS3 is an in-memory, path-style S3-compatible endpoint supporting
-// PutObject / GetObject (with Range) / HeadObject / CopyObject / DeleteObject.
+// PutObject / GetObject (with Range) / HeadObject / CopyObject / DeleteObject,
+// plus the multipart calls used by server-side compose:
+// CreateMultipartUpload / UploadPart(COG) / CompleteMultipartUpload / Abort.
 type fakeS3 struct {
 	mu      sync.Mutex
 	objects map[string][]byte
+	uploads map[string]*fakeUpload
+	aborted []string
+	nextID  int
+	// rejectCopyPart makes UploadPartCopy answer 501, simulating a backend
+	// without server-side part copy (exercises the auto-mode fallback).
+	rejectCopyPart bool
+	copyPartCalls  int
+	// failCreateUpload makes CreateMultipartUpload answer 500, exercising the
+	// generic-error fallback path.
+	failCreateUpload bool
 }
+
+type fakeUpload struct {
+	key   string
+	parts map[int32][]byte
+}
+
+const s3Namespace = `xmlns="http://s3.amazonaws.com/doc/2006-03-01/"`
 
 func (f *fakeS3) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.URL.Path, "/bkt/")
+		query := r.URL.Query()
 		f.mu.Lock()
 		defer f.mu.Unlock()
 
 		switch r.Method {
+		case http.MethodPost:
+			// CreateMultipartUpload: POST /bkt/key?uploads
+			if _, ok := query["uploads"]; ok {
+				if f.failCreateUpload {
+					w.WriteHeader(http.StatusInternalServerError)
+					fmt.Fprintf(w, `<Error><Code>InternalError</Code><Message>boom</Message></Error>`)
+					return
+				}
+				f.nextID++
+				id := fmt.Sprintf("upload-%d", f.nextID)
+				if f.uploads == nil {
+					f.uploads = map[string]*fakeUpload{}
+				}
+				f.uploads[id] = &fakeUpload{key: key, parts: map[int32][]byte{}}
+				w.Header().Set("Content-Type", "application/xml")
+				fmt.Fprintf(w, `<InitiateMultipartUploadResult %s><Bucket>bkt</Bucket><Key>%s</Key><UploadId>%s</UploadId></InitiateMultipartUploadResult>`, s3Namespace, key, id)
+				return
+			}
+			// CompleteMultipartUpload: POST /bkt/key?uploadId=...
+			if id := query.Get("uploadId"); id != "" {
+				up, ok := f.uploads[id]
+				if !ok {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				nums := make([]int32, 0, len(up.parts))
+				for n := range up.parts {
+					nums = append(nums, n)
+				}
+				sort.Slice(nums, func(i, j int) bool { return nums[i] < nums[j] })
+				var merged []byte
+				for _, n := range nums {
+					merged = append(merged, up.parts[n]...)
+				}
+				f.objects[up.key] = merged
+				delete(f.uploads, id)
+				w.Header().Set("Content-Type", "application/xml")
+				fmt.Fprintf(w, `<CompleteMultipartUploadResult %s><Bucket>bkt</Bucket><Key>%s</Key><ETag>"etag"</ETag></CompleteMultipartUploadResult>`, s3Namespace, up.key)
+				return
+			}
+			w.WriteHeader(http.StatusMethodNotAllowed)
 		case http.MethodPut:
+			// UploadPart / UploadPartCopy: PUT /bkt/key?partNumber=N&uploadId=...
+			if id := query.Get("uploadId"); id != "" {
+				up, ok := f.uploads[id]
+				if !ok {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				n, _ := strconv.Atoi(query.Get("partNumber"))
+				partNumber := int32(n)
+				if src := r.Header.Get("X-Amz-Copy-Source"); src != "" {
+					f.copyPartCalls++
+					if f.rejectCopyPart {
+						w.WriteHeader(http.StatusNotImplemented)
+						fmt.Fprintf(w, `<Error><Code>NotImplemented</Code><Message>UploadPartCopy is not supported</Message></Error>`)
+						return
+					}
+					srcKey := strings.TrimPrefix(src, "/bkt/")
+					if decoded, decErr := url.PathUnescape(srcKey); decErr == nil {
+						srcKey = decoded
+					}
+					data, found := f.objects[srcKey]
+					if !found {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					up.parts[partNumber] = append([]byte(nil), data...)
+					w.Header().Set("Content-Type", "application/xml")
+					fmt.Fprintf(w, `<CopyPartResult %s><ETag>"part-etag-%d"</ETag></CopyPartResult>`, s3Namespace, partNumber)
+					return
+				}
+				body, _ := io.ReadAll(r.Body)
+				up.parts[partNumber] = body
+				w.Header().Set("ETag", fmt.Sprintf(`"part-etag-%d"`, partNumber))
+				w.WriteHeader(http.StatusOK)
+				return
+			}
 			if src := r.Header.Get("X-Amz-Copy-Source"); src != "" {
 				srcKey := strings.TrimPrefix(src, "/bkt/")
 				data, ok := f.objects[srcKey]
@@ -81,6 +180,13 @@ func (f *fakeS3) handler() http.Handler {
 			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 			w.WriteHeader(http.StatusOK)
 		case http.MethodDelete:
+			// AbortMultipartUpload: DELETE /bkt/key?uploadId=...
+			if id := query.Get("uploadId"); id != "" {
+				f.aborted = append(f.aborted, id)
+				delete(f.uploads, id)
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			delete(f.objects, key)
 			w.WriteHeader(http.StatusNoContent)
 		default:
@@ -98,13 +204,37 @@ func (f *fakeS3) get(key string) ([]byte, bool) {
 
 func newFakeS3Server(t *testing.T, initial map[string][]byte) (*httptest.Server, *fakeS3) {
 	t.Helper()
-	f := &fakeS3{objects: map[string][]byte{}}
+	f := &fakeS3{objects: map[string][]byte{}, uploads: map[string]*fakeUpload{}}
 	for k, v := range initial {
 		f.objects[k] = v
 	}
 	srv := httptest.NewServer(f.handler())
 	t.Cleanup(srv.Close)
 	return srv, f
+}
+
+func (f *fakeS3) setRejectCopyPart(reject bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rejectCopyPart = reject
+}
+
+func (f *fakeS3) setFailCreateUpload(fail bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failCreateUpload = fail
+}
+
+func (f *fakeS3) stats() (copyPartCalls, openUploads int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.copyPartCalls, len(f.uploads)
+}
+
+func (f *fakeS3) abortedIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.aborted...)
 }
 
 // ---------------- upload.go (proxy mode, raw HTTP via first hop) ----------------

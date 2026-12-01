@@ -654,7 +654,7 @@ consumes the next element. `host:port` stays mandatory for every element.
 ### 3.5 Verification
 
 Identical to [1.4](#14-verification-end-to-end-integrity-with-sha256sum), including
-the client-side compose caveat from 2.5.
+the compose caveat from 2.5.
 
 ### 3.6 Failure modes
 
@@ -699,4 +699,8 @@ To be filled in as the pipeline is validated, in this order:
   re-sent and the final object is still byte-identical
 - **Case 7**: reverse direction, bucket -> local disk, validated with `sha256sum`
   in the opposite direction
-- **Case 8**: objects > 5 GiB (blocked by the client-side compose limit today)
+- **Case 8**: objects > 5 GiB. Requires `s3_compose_mode: "multipart"` and a
+  backend that implements `UploadPartCopy`; with `client` mode (or when the
+  backend lacks `UploadPartCopy`) the merge still fails at the 5 GiB `PutObject`
+  limit. Confirm the path first with
+  `grep "upload part copy success\|falling back to client-side merge" log/app.log`.

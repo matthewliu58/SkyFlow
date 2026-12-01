@@ -13,7 +13,7 @@ source storage ──ranged download (HTTP body stream)──> io.ReadCloser ─
 - `inMemory := true` in `upload/upload.go`: each chunk's download stream is piped straight into the upload stream; the client never buffers the whole file
 - S3 source: `GetObject` with `Range: bytes=start-end`, returns the `resp.Body` stream
 - GCS source: `NewRangeReader` streaming reader
-- After all parts are transferred, `ComposeFile` merges them into the final object at the destination and cleans up the parts (GCS uses server-side tree compose, ≤32 parts per level; S3 currently merges client-side, see "Known Limitations")
+- After all parts are transferred, `ComposeFile` merges them into the final object at the destination and cleans up the parts (GCS uses server-side tree compose, ≤32 parts per level; S3 uses server-side `UploadPartCopy` by default and keeps the legacy client-side merge as a fallback — see [S3 compose strategy](#s3-compose-strategy))
 
 ### Core components
 
@@ -134,9 +134,24 @@ port: "8080"                                  # informational; the listener is h
 control_host: "http://<control-node-IP>:8081" # routing in proxy mode (not needed with bypass)
 local_base_dir: "/root/storage/"              # default dir for local-disk sources
 gcp_service_account: "/root/gcp-service-account.json"  # path to the GCS service account JSON
+s3_compose_mode: "auto"                       # S3 merge strategy: multipart | client | auto
 ```
 
 Note: config is loaded from the **executable's directory**; the binary and config.yaml must sit together (run.sh guarantees this). `local_base_dir` is created at startup (including missing parents); if it is empty or cannot be created, the process logs `local_base_dir not usable` and exits immediately instead of failing mid-transfer.
+
+### S3 compose strategy
+
+`dest.type: "s3-cloud"` selects one of two mergers (`s3_compose_mode`; an empty value means `auto`):
+
+| Value | Behaviour | Object ceiling |
+|---|---|---|
+| `multipart` | `CreateMultipartUpload` → `UploadPartCopy` × N → `CompleteMultipartUpload`. The storage copies each part internally, so no chunk data passes through the client and no local temp file is written. | 5 TiB (10000 parts × 5 GiB) |
+| `client` | Legacy: download every part, append it to a local temp file, re-upload with a single `PutObject`. | 5 GiB (`PutObject` limit) |
+| `auto` (default) | Try `multipart` first; on failure fall back to `client` only when the merged object is ≤5 GiB. Anything larger fails with an explicit error instead of downloading tens of GB that the storage would reject anyway. | depends on the path taken |
+
+`UploadPartCopy` is not implemented by every S3-compatible backend. In `multipart` mode an unsupported backend fails loudly; in `auto` mode the switch is logged at `WARN` (`multipart compose failed, falling back to client-side merge`) together with the original error, so that line tells you which path actually ran.
+
+Two cases never use multipart: a transfer that fits in a single chunk (≤64 MiB) keeps the plain `CopyObject` rename, and any `dest.type` other than `s3-cloud` (GCS, remote-disk) is untouched. Switching back is configuration-only — set `client` and restart; no code path of `compose-multipart.go` is executed.
 
 ## Build & Run
 
@@ -184,6 +199,6 @@ Manual acceptance cases against live storage (payloads, expected responses, fail
 
 ## Known Limitations
 
-- S3 destination compose is client-side (download parts then re-upload): double traffic, and objects >5GB fail; the server-side multipart refactor is deliberately deferred
+- S3 destination compose defaults to server-side `UploadPartCopy` (5 TiB ceiling). A backend that does not implement it falls back to the legacy client-side merge, which still doubles traffic and caps the object at 5 GiB — see [S3 compose strategy](#s3-compose-strategy)
 - When some VMs fail during multi-client orchestration, already-uploaded segments are not cleaned up automatically
 - The rate-limit master switch is off by default; flip `RateLimitEnabled = true` once the pipeline is validated

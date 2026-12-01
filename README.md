@@ -71,7 +71,7 @@ curl -X POST http://<coordinator>:8080/api/v1/client/largefile/upload \
 
 - Rate-limit master switch `RateLimitEnabled = false` in `client-plugin/upload/upload.go` (pipeline-validation phase); every backend is wired to a token bucket — flip to `true` for global throttling
 - The Envoy gateway only does round-robin load balancing + health ejection; Lua rate limiting is not enabled
-- Known limitations are listed at the end of each module README (client-side S3 compose, multi-hop port concatenation, etc.)
+- Known limitations are listed at the end of each module README (multi-hop port concatenation, fallback-only client-side S3 compose, etc.)
 
 ## Development Conventions
 

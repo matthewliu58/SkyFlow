@@ -21,6 +21,10 @@ type Config struct {
 	ControlHost       string `yaml:"control_host"`        // Control plane API address
 	LocalBaseDir      string `yaml:"local_base_dir"`      // Local upload directory
 	GCPServiceAccount string `yaml:"gcp_service_account"` // GCP service account JSON path
+	// S3ComposeMode selects how S3 chunks are merged: "multipart" (server-side
+	// UploadPartCopy, up to 5 TiB), "client" (legacy download + PutObject, max
+	// 5 GiB) or "auto" (multipart with client-side fallback). Empty means auto.
+	S3ComposeMode string `yaml:"s3_compose_mode"`
 }
 
 // ReadYamlConfig reads the config.yaml file in the same directory
