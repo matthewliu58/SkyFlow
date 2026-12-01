@@ -123,7 +123,14 @@ verify() {
     for i in 1 2 3 4 5; do
         kill -0 "$NEW_PID" 2>/dev/null || return 1
         if command -v curl >/dev/null 2>&1; then
-            curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/health" && return 0
+            if curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/health"; then
+                # Guard against a foreign listener: if another process already
+                # owns the port, curl succeeds while OUR process dies on bind.
+                # Give the new process a moment, then require it to be alive.
+                sleep 1
+                kill -0 "$NEW_PID" 2>/dev/null && return 0
+                return 1
+            fi
         else
             # No curl: fall back to "process still alive after grace period".
             [[ $i -lt 3 ]] || return 0
