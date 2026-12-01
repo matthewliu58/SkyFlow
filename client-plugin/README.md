@@ -1,0 +1,187 @@
+# client-plugin
+
+SkyFlow's **edge client**: runs on the machine that initiates a transfer, chunking data from the source storage and moving it to the destination storage in parallel (optionally across multiple client VMs). Listens on **:8080** (hardcoded in main.go).
+
+## How It Works
+
+### Data flow (fully streaming by default, no disk staging)
+
+```
+source storage ──ranged download (HTTP body stream)──> io.ReadCloser ──used directly as upload body──> destination storage ──compose──> final object
+```
+
+- `inMemory := true` in `upload/upload.go`: each chunk's download stream is piped straight into the upload stream; the client never buffers the whole file
+- S3 source: `GetObject` with `Range: bytes=start-end`, returns the `resp.Body` stream
+- GCS source: `NewRangeReader` streaming reader
+- After all parts are transferred, `ComposeFile` merges them into the final object at the destination and cleans up the parts (GCS uses server-side tree compose, ≤32 parts per level; S3 currently merges client-side, see "Known Limitations")
+
+### Core components
+
+| Path | Responsibility |
+|---|---|
+| `api/upload-handler.go` | Single-file direct/proxy handlers; proxy mode asks the control plane for a route, with URL bypass support |
+| `api/large-file.go` | Multi-client orchestration: split byte ranges by weight → fan out to VMs → coordinator performs the final compose |
+| `api/chunk-server.go` | Receives chunk upload/merge requests for remote-disk destinations |
+| `upload/upload.go` | `RunChunkedUpload` chunk scheduling + `NewWorkerPool` (MaxConcurrency=10 workers, shared token bucket per path); master switch `RateLimitEnabled` |
+| `upload/client.go` / `upload/proxy.go` | Direct / proxy worker implementations; chunk state accessed atomically via `SafeMap.Update` |
+| `upload/base/base.go` | `InitInterface` assembles read side (GetFileSize/DownloadFile) + write side (UploadFile/ComposeFile) based on source/dest types |
+| `upload/{gcs,s3,local,remote}/` | Proxy-mode backends (forwarded through data-proxy) |
+| `upload/{gcs-client,s3-client,remote-client}/` | Direct-mode backends (client talks to cloud storage APIs directly) |
+| `upload/split/split.go` | Part naming: `finalName.part.%05d` |
+| `ratelimit/ratelimit.go` | `RateLimitedReader` token-bucket throttling wrapper |
+| `util/util.go` | `GetGCPShortToken`: service account JSON → short-lived OAuth token |
+
+### Two transfer modes
+
+- **Direct** (`/api/v1/client/...`): the client reads/writes both storage ends itself; neither the control plane nor data-proxy is involved
+- **Proxy** (`/api/v1/proxy/...`): first `POST {control_host}/api/v1/routing` to obtain `RoutingInfo{routing:[{hops,rate}]}`; data is forwarded hop-by-hop along the data-proxy chain given by hops, and the last hop writes to cloud storage; `rate` (Mbps) feeds the token bucket
+
+### Rate limiting
+
+Master switch: `var RateLimitEnabled = false` in `upload/upload.go` (**currently OFF by default** while the pipeline is being validated). Every backend (including direct mode) is already wired to a limiter; flip it to `true` to enable throttling globally: workers on the same path share one token bucket, and `Rate <= 0` stays unthrottled.
+
+## HTTP API
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/v1/client/upload` | Single-file direct transfer |
+| POST | `/api/v1/proxy/upload` | Single-file proxy transfer; supports `?hops=&rate=` bypass |
+| POST | `/api/v1/client/largefile/upload` | Multi-client direct orchestration |
+| POST | `/api/v1/proxy/largefile/upload` | Multi-client proxy orchestration |
+| POST | `/api/v1/chunk/upload` | Receive a chunk (remote-disk destination) |
+| POST | `/api/v1/chunk/merge` | Merge chunks (remote-disk destination) |
+
+### Request body `UploadStruct`
+
+```json
+{
+  "user":   { "username": "matthew", "priority": 1 },
+  "file":   { "file_name": "source-object", "new_file_name": "dest-object",
+              "file_start": 0, "file_length": 0 },
+  "proxy":  { "local_dir": "" },
+  "source": { "type": "s3-cloud",  "interface": { } },
+  "dest":   { "type": "gcs-cloud", "interface": { } },
+  "end_points": {
+    "source": { "ip": "source-node-IP", "provider": "vultr", "region": "ewr1", "id": "" },
+    "dest":   { "ip": "dest-node-IP", "provider": "gcp",  "region": "us-central1", "id": "" }
+  }
+}
+```
+
+- `file_length = 0` means "from `file_start` to end of file"; an out-of-range `file_start` returns 400
+- `end_points` is only used for routing in proxy mode; optional for direct mode
+- Optional header `X-File-Size` provides the file size directly, skipping the GetFileSize probe
+
+### `interface` credentials (by type)
+
+**`s3-cloud`** (AWS / Vultr and other S3-compatible stores):
+
+```json
+{ "bucketName": "my-bucket", "region": "ewr1",
+  "accessKey": "AK", "secretKey": "SK",
+  "endpoint": "https://ewr1.vultrobjects.com", "usePathStyle": true }
+```
+
+Leave `endpoint` empty and `usePathStyle=false` for official AWS; S3-compatible stores require `usePathStyle=true`.
+
+**`gcs-cloud`**:
+
+```json
+{ "bucket_name": "my-bucket", "token": "optional short-lived OAuth token" }
+```
+
+Two credential paths: proxy mode prefers the request-body `token` (passed through as a Bearer header); otherwise the service account JSON pointed to by `gcp_service_account` in `config.yaml` is exchanged for a short-lived token. **Direct mode only accepts the service account file**, not the request-body token.
+
+**`local-disk`** (source only): `interface` may be `{}`; files live under `proxy.local_dir` (backfilled from `local_base_dir` in config when omitted).
+
+**`remote-disk`**:
+- As source (SSH read): `{ "ssh_user": "root", "ssh_host": "1.2.3.4", "ssh_port": "22", "ssh_password": "***", "ssh_remote_dir": "/data/" }`
+- As destination (chunk receiver): `{ "upload": "http://<receiver>:8080/api/v1/chunk/upload", "merge": "http://<receiver>:8080/api/v1/chunk/merge" }`
+
+### Routing bypass (for testing, skips the control plane)
+
+Adding query params to `/api/v1/proxy/upload` skips the control-plane call entirely:
+
+```bash
+# Pin a specific data-proxy (Envoy does not even need to be running)
+curl -X POST 'http://<client>:8080/api/v1/proxy/upload?hops=<ip>:8095' \
+  -H 'Content-Type: application/json' -d '{ ...UploadStruct... }'
+
+# Via the Envoy gateway + multiple hops + explicit rate (Mbps)
+curl -X POST 'http://<client>:8080/api/v1/proxy/upload?hops=<ip>:8090,<ip2>:8095&rate=100' ...
+```
+
+- `hops`: comma-separated `ip:port` chain; the last hop is the destination (cloud storage host or remote-disk receiver)
+- `rate`: optional; omitted/0 = unthrottled; invalid values return 400; still gated by the `RateLimitEnabled` master switch
+- The bypass builds the **same** `RoutingInfo` as a control-plane reply, so downstream rate limiting is identical
+
+### Multi-client orchestration (largefile)
+
+```bash
+curl -X POST http://<coordinator-client>:8080/api/v1/client/largefile/upload \
+  -H 'Content-Type: application/json' -d '{
+  "vms": [ {"ip": "<client1>", "weight": 3}, {"ip": "<client2>", "weight": 1} ],
+  "upload": { ...same UploadStruct as single-file... }
+}'
+```
+
+The coordinator splits `[file_start, file_start+file_length)` into contiguous byte ranges by weight, names each segment `finalName.part.N`, POSTs them concurrently to each VM's `:8080` single-file endpoint, and performs the final compose once all segments complete. Overall timeout is 30 minutes (`LargeFileUploadTimeout`); on timeout all in-flight fan-out requests are cancelled. Negative weights and out-of-range `file_start` return 400.
+
+## Configuration `config.yaml`
+
+```yaml
+port: "8080"                                  # informational; the listener is hardcoded to 8080
+control_host: "http://<control-node-IP>:8081" # routing in proxy mode (not needed with bypass)
+local_base_dir: "/root/storage/"              # default dir for local-disk sources
+gcp_service_account: "/root/gcp-service-account.json"  # path to the GCS service account JSON
+```
+
+Note: config is loaded from the **executable's directory**; the binary and config.yaml must sit together (run.sh guarantees this).
+
+## Build & Run
+
+```bash
+./run.sh              # build → kill old instance → start in background → verify listener
+./run.sh --no-build   # skip the build, restart the existing binary
+./run.sh --stop       # stop only
+```
+
+Whole-machine bootstrap (repo root):
+
+```bash
+./role-client.sh --control-host http://<control-node-IP>:8081
+# optional: --skip-env (Go already installed), --skip-tuning (skip BBR/TCP tuning), --stop
+```
+
+Logs: `log/app.log` (application), `nohup.out` (background process stdout).
+
+## Example: Vultr → GCS direct transfer
+
+```bash
+curl -X POST http://<client>:8080/api/v1/client/upload \
+  -H 'Content-Type: application/json' -d '{
+  "user": { "username": "matthew", "priority": 1 },
+  "file": { "file_name": "big.zip", "new_file_name": "big.zip", "file_start": 0, "file_length": 0 },
+  "source": { "type": "s3-cloud", "interface": {
+      "bucketName": "src-bucket", "region": "ewr1",
+      "accessKey": "VULTR_AK", "secretKey": "VULTR_SK",
+      "endpoint": "https://ewr1.vultrobjects.com", "usePathStyle": true } },
+  "dest": { "type": "gcs-cloud", "interface": { "bucket_name": "dst-bucket" } }
+}'
+```
+
+Prerequisite: the GCS service account JSON is present on the client machine and `gcp_service_account` points to it.
+
+## Testing
+
+```bash
+gofmt -l . && go vet ./... && go test -race ./...
+```
+
+All 15 packages covered: unit tests (splitting/rate limiting/config parsing), regression tests (bypass params, largefile range splitting/timeout/backfill), end-to-end tests (`upload/e2e_test.go`, local source + httptest receiver with byte-level verification), and GCS emulator integration tests.
+
+## Known Limitations
+
+- S3 destination compose is client-side (download parts then re-upload): double traffic, and objects >5GB fail; the server-side multipart refactor is deliberately deferred
+- When some VMs fail during multi-client orchestration, already-uploaded segments are not cleaned up automatically
+- The rate-limit master switch is off by default; flip `RateLimitEnabled = true` once the pipeline is validated
