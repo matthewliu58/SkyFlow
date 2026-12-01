@@ -48,6 +48,8 @@ Three node roles, one command each (installs Go/Envoy, applies BBR/TCP tuning, b
 
 Common flags: `--skip-env` (Go already installed), `--skip-tuning`, `--stop`. Restart a single module via its own `run.sh`.
 
+Bootstrap scripts share one common library: `basic-env.sh` is both a sourceable function library (console helpers, `ensure_go`, `apply_tuning`, `set_control_host`, Vultr UFW disable, Go/apt-tool installers) and a standalone machine installer (`bash basic-env.sh`). The `role-*.sh` scripts source it instead of keeping private copies; `trans-optimization.sh` reuses its UFW helper when co-located and keeps an inline fallback for standalone remote execution by the control-plane deploy flow.
+
 Start a transfer (details in the [client-plugin README](client-plugin/README.md)):
 
 ```bash
