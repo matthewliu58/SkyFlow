@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/time/rate"
 )
 
 func testLogger() *slog.Logger {
@@ -91,6 +94,48 @@ func TestUploadFileBothModes(t *testing.T) {
 				t.Errorf("headers = %q/%q", got.fileName, got.chunkName)
 			}
 			if !bytes.Equal(got.body, data) {
+				t.Errorf("body mismatch: got %d bytes, want %d", len(got.body), len(data))
+			}
+		})
+	}
+}
+
+// Regression: the rateLimiter parameter used to be ignored, so chunk
+// uploads to the remote receiver were never throttled.
+func TestUploadFileAppliesLimiter(t *testing.T) {
+	for _, inMemory := range []bool{true, false} {
+		name := "disk"
+		if inMemory {
+			name = "memory"
+		}
+		t.Run(name, func(t *testing.T) {
+			srv, captured := newChunkReceiver(t, http.StatusOK)
+			dir := t.TempDir()
+			data := bytes.Repeat([]byte("x"), 8*1024)
+			if !inMemory {
+				if err := os.WriteFile(filepath.Join(dir, "obj.part.0"), data, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			u := NewUpload(srv.URL, dir, "t", testLogger())
+			var reader io.ReadCloser
+			if inMemory {
+				reader = io.NopCloser(bytes.NewReader(data))
+			}
+			limiter := rate.NewLimiter(4096, 4096) // 4KB/s, 4KB burst
+
+			start := time.Now()
+			err := u.UploadFile(context.Background(), "obj.part.0", int64(len(data)), "",
+				limiter, reader, inMemory, "t", testLogger())
+			if err != nil {
+				t.Fatalf("UploadFile: %v", err)
+			}
+			// 8KB at 4KB/s with a 4KB burst must take at least ~1s.
+			if elapsed := time.Since(start); elapsed < 800*time.Millisecond {
+				t.Errorf("limiter not applied: 8KB upload took only %v", elapsed)
+			}
+			if got := <-captured; !bytes.Equal(got.body, data) {
 				t.Errorf("body mismatch: got %d bytes, want %d", len(got.body), len(data))
 			}
 		})

@@ -1,6 +1,7 @@
 package gcsclient
 
 import (
+	"client-plugin/ratelimit"
 	"context"
 	"fmt"
 	"io"
@@ -103,8 +104,8 @@ func (u *Upload) UploadFile(
 			return err
 		}
 
-		// Keep original blocking io.Copy, wait for copy completion
-		if _, err := io.Copy(wc, reader); err != nil {
+		// Throttle the source reader when a limiter is provided (nil = unthrottled).
+		if _, err := io.Copy(wc, wrapUploadBody(ctx, reader, rateLimiter)); err != nil {
 			_ = wc.Close() // abort the incomplete upload
 			logger.Error("Failed to copy in-memory data to bucket",
 				slog.String("pre", logPrefix),
@@ -140,8 +141,8 @@ func (u *Upload) UploadFile(
 	}
 	defer f.Close()
 
-	// Keep original blocking io.Copy, wait for copy completion
-	if _, err = io.Copy(wc, f); err != nil {
+	// Throttle the source reader when a limiter is provided (nil = unthrottled).
+	if _, err = io.Copy(wc, wrapUploadBody(ctx, f, rateLimiter)); err != nil {
 		_ = wc.Close() // abort the incomplete upload
 		logger.Error("Failed to copy local file to bucket",
 			slog.String("pre", logPrefix),
@@ -164,4 +165,14 @@ func (u *Upload) UploadFile(
 		slog.String("objectName", objectName))
 
 	return nil
+}
+
+// wrapUploadBody applies rate limiting when a limiter is provided.
+// It must never return nil for a non-nil source, otherwise the GCS writer
+// silently uploads an empty object.
+func wrapUploadBody(ctx context.Context, r io.Reader, rateLimiter *rate.Limiter) io.Reader {
+	if rateLimiter != nil {
+		return ratelimit.NewRateLimitedReader(ctx, r, rateLimiter)
+	}
+	return r
 }

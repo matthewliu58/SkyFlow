@@ -124,6 +124,11 @@ func TestWorkerPoolDirect(t *testing.T) {
 }
 
 func TestWorkerPoolRedirectBindsPathAndLimiter(t *testing.T) {
+	// This test exercises the enabled path of the master switch.
+	old := upload.RateLimitEnabled
+	upload.RateLimitEnabled = true
+	t.Cleanup(func() { upload.RateLimitEnabled = old })
+
 	logger := testLogger()
 	done := make(chan struct{}, 1)
 	handler := func(_ base.FileOperateInterfaces, _ upload.ChunkTask, hops string,
@@ -144,6 +149,84 @@ func TestWorkerPoolRedirectBindsPathAndLimiter(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("redirect task not processed")
+	}
+}
+
+// With the master switch off (default for pipeline validation), redirect
+// workers must still bind the path but carry a nil limiter (unthrottled).
+func TestWorkerPoolMasterSwitchOff(t *testing.T) {
+	old := upload.RateLimitEnabled
+	upload.RateLimitEnabled = false
+	t.Cleanup(func() { upload.RateLimitEnabled = old })
+
+	logger := testLogger()
+	done := make(chan struct{}, 1)
+	handler := func(_ base.FileOperateInterfaces, _ upload.ChunkTask, hops string,
+		lim *rate.Limiter, _ bool, _ string, _ *slog.Logger) error {
+		if hops != "hop1:8080" || lim != nil {
+			t.Errorf("switch off: hops=%q limiter=%v, want path bound and nil limiter", hops, lim)
+		}
+		done <- struct{}{}
+		return nil
+	}
+
+	routing := upload.RoutingInfo{Routing: []upload.PathInfo{{Hops: "hop1:8080", Rate: 100}}}
+	pool := upload.NewWorkerPool(base.FileOperateInterfaces{}, 4, routing, handler, true, "t", logger)
+	defer pool.Stop()
+
+	pool.Submit(upload.ChunkTask{Index: "0", Chunks: util.NewSafeMap()})
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("redirect task not processed")
+	}
+}
+
+// Regression: every worker used to get its own full-rate limiter, allowing
+// up to MaxConcurrency x Rate on a single path. Workers on the same path must
+// share one bucket, converted from Mbps to bytes/sec.
+func TestWorkerPoolSharedLimiterPerPath(t *testing.T) {
+	old := upload.RateLimitEnabled
+	upload.RateLimitEnabled = true
+	t.Cleanup(func() { upload.RateLimitEnabled = old })
+
+	logger := testLogger()
+	limiters := make(chan *rate.Limiter, 32)
+	handler := func(_ base.FileOperateInterfaces, _ upload.ChunkTask, _ string,
+		lim *rate.Limiter, _ bool, _ string, _ *slog.Logger) error {
+		limiters <- lim
+		return nil
+	}
+
+	// Single path: all 10 workers must share the same limiter instance.
+	routing := upload.RoutingInfo{Routing: []upload.PathInfo{{Hops: "hop1:8080", Rate: 100}}}
+	pool := upload.NewWorkerPool(base.FileOperateInterfaces{}, 32, routing, handler, true, "t", logger)
+	defer pool.Stop()
+
+	const tasks = 20
+	for i := 0; i < tasks; i++ {
+		pool.Submit(upload.ChunkTask{Index: "0", Chunks: util.NewSafeMap()})
+	}
+
+	var first *rate.Limiter
+	for i := 0; i < tasks; i++ {
+		select {
+		case lim := <-limiters:
+			if lim == nil {
+				t.Fatal("enabled switch must produce a non-nil limiter")
+			}
+			if first == nil {
+				first = lim
+				want := rate.Limit(int64(100) * 1024 * 1024 / 8)
+				if lim.Limit() != want {
+					t.Fatalf("limiter rate = %v, want %v bytes/sec", lim.Limit(), want)
+				}
+			} else if lim != first {
+				t.Fatal("workers on the same path must share one limiter instance")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("only %d/%d tasks processed", i, tasks)
+		}
 	}
 }
 

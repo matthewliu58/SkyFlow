@@ -208,6 +208,16 @@ func CollectExpiredChunks(
 	return expired, finished, false
 }
 
+// RateLimitEnabled is the MASTER SWITCH for client-side upload throttling.
+// Every upload backend (gcs/s3/remote proxy modes and gcs-client/s3-client/
+// remote-client direct modes) honors the limiter built in NewWorkerPool from
+// the control-plane per-path Rate; a nil limiter means "send unthrottled".
+//
+// Currently DISABLED on purpose: we are validating the end-to-end transfer
+// pipeline first. Flip this to true to re-enable throttling globally — no
+// backend code needs to change.
+var RateLimitEnabled = false
+
 // NewWorkerPool context propagation + new cancel logic
 func NewWorkerPool(
 	fileOps base.FileOperateInterfaces,
@@ -230,8 +240,10 @@ func NewWorkerPool(
 
 	// Extract common worker execution function, eliminate duplicate code
 	runWorker := func(workerID int, hops string, limiter *rate.Limiter, workerType string) {
+		// Never log the limiter struct itself: fmt reflects over its internals
+		// non-atomically and races with WaitN's atomic token updates.
 		logger.Info(fmt.Sprintf("Worker for %s init", workerType), slog.String("pre", logPrefix), "worker", workerID,
-			slog.String("hops", hops), slog.Any("limiter", limiter))
+			slog.String("hops", hops), slog.Bool("throttled", limiter != nil))
 
 		for {
 			select {
@@ -272,12 +284,27 @@ func NewWorkerPool(
 	} else {
 		// Redirect branch: initialize limiter and hops
 		rand.Seed(time.Now().UnixNano())
+		// One shared limiter per path: the control-plane Rate is a per-path
+		// budget, so workers assigned to the same path must share a single
+		// bucket instead of each holding a full-rate copy (which used to
+		// allow up to MaxConcurrency x Rate on one path).
+		pathLimiters := make(map[int]*rate.Limiter)
 		for i := 0; i < MaxConcurrency; i++ {
 			index := rand.Intn(workerNum)
 			pathInfo := routingInfo.Routing[index]
-			rate_ := pathInfo.Rate
-			bytesPerSec := rate_ * 1024 * 1024 / 8 // Mbps → bytes/sec
-			limiter := rate.NewLimiter(rate.Limit(bytesPerSec), int(bytesPerSec))
+			var limiter *rate.Limiter
+			if RateLimitEnabled {
+				limiter = pathLimiters[index]
+				if limiter == nil {
+					bytesPerSec := pathInfo.Rate * 1024 * 1024 / 8 // Mbps → bytes/sec
+					// Rate <= 0 means no usable budget; keep nil (unthrottled)
+					// rather than building a zero-rate limiter that fails every read.
+					if bytesPerSec > 0 {
+						limiter = rate.NewLimiter(rate.Limit(bytesPerSec), int(bytesPerSec))
+					}
+					pathLimiters[index] = limiter
+				}
+			}
 			go runWorker(i, pathInfo.Hops, limiter, "redirect")
 		}
 	}

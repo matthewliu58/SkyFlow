@@ -11,6 +11,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/time/rate"
 )
 
 func testLogger() *slog.Logger {
@@ -117,6 +120,48 @@ func TestUploadFileSuccess(t *testing.T) {
 				t.Fatalf("UploadFile: %v", err)
 			}
 			// Multipart bodies carry metadata + media; payload must appear verbatim.
+			if got := <-bodies; !bytes.Contains(got, data) {
+				t.Errorf("uploaded body (%d bytes) does not contain payload", len(got))
+			}
+		})
+	}
+}
+
+// Regression: the rateLimiter parameter used to be ignored, so direct GCS
+// uploads were never throttled. With a limiter the copy must be paced.
+func TestUploadFileAppliesLimiter(t *testing.T) {
+	for _, inMemory := range []bool{true, false} {
+		name := "disk"
+		if inMemory {
+			name = "memory"
+		}
+		t.Run(name, func(t *testing.T) {
+			_, bodies := newFakeGCS(t, false)
+			dir := t.TempDir()
+			data := bytes.Repeat([]byte("x"), 8*1024)
+			if !inMemory {
+				if err := os.WriteFile(filepath.Join(dir, "obj.bin"), data, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			u := NewUpload(dir, "bkt", "", "t", testLogger())
+			var reader io.ReadCloser
+			if inMemory {
+				reader = io.NopCloser(bytes.NewReader(data))
+			}
+			limiter := rate.NewLimiter(4096, 4096) // 4KB/s, 4KB burst
+
+			start := time.Now()
+			err := u.UploadFile(context.Background(), "obj.bin", int64(len(data)), "",
+				limiter, reader, inMemory, "t", testLogger())
+			if err != nil {
+				t.Fatalf("UploadFile: %v", err)
+			}
+			// 8KB at 4KB/s with a 4KB burst must take at least ~1s.
+			if elapsed := time.Since(start); elapsed < 800*time.Millisecond {
+				t.Errorf("limiter not applied: 8KB upload took only %v", elapsed)
+			}
 			if got := <-bodies; !bytes.Contains(got, data) {
 				t.Errorf("uploaded body (%d bytes) does not contain payload", len(got))
 			}

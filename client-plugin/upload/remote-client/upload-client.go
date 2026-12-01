@@ -2,6 +2,7 @@ package remoteclient
 
 import (
 	"bytes"
+	"client-plugin/ratelimit"
 	"client-plugin/util"
 	"context"
 	"fmt"
@@ -120,6 +121,11 @@ func (u *Upload) UploadFile(
 		logger.Info("Upload chunk using local file", slog.String("pre", logPrefix), slog.String("chunkFilePath", chunkFilePath))
 	}
 
+	// Throttle the source reader when a limiter is provided (nil = unthrottled).
+	// The multipart body is buffered before the POST, so pacing this copy
+	// still paces the whole upload pipeline.
+	fileReader = wrapUploadBody(ctx, fileReader, rateLimiter)
+
 	// 3. Build multipart/form-data request body (support both modes)
 	bodyBuf := &bytes.Buffer{}
 	bodyWriter := multipart.NewWriter(bodyBuf)
@@ -171,4 +177,14 @@ func (u *Upload) UploadFile(
 	}
 
 	return nil
+}
+
+// wrapUploadBody applies rate limiting when a limiter is provided.
+// It must never return nil for a non-nil source, otherwise the multipart
+// body silently carries an empty file part.
+func wrapUploadBody(ctx context.Context, r io.Reader, rateLimiter *rate.Limiter) io.Reader {
+	if rateLimiter != nil {
+		return ratelimit.NewRateLimitedReader(ctx, r, rateLimiter)
+	}
+	return r
 }

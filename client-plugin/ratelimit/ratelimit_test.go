@@ -52,13 +52,24 @@ func TestRateLimitingSlowsReads(t *testing.T) {
 	}
 }
 
-func TestReadLargerThanBurstFails(t *testing.T) {
-	limiter := rate.NewLimiter(1024, 4) // burst 4 bytes
+// Regression: a read larger than the burst used to fail WaitN outright,
+// breaking low-rate limits with io.Copy's 32KB buffer. Reads must now be
+// capped to the burst and throttled in burst-sized steps instead.
+func TestReadLargerThanBurstThrottles(t *testing.T) {
+	limiter := rate.NewLimiter(1<<20, 4) // fast rate, tiny 4-byte burst
 	rr := NewRateLimitedReader(context.Background(), bytes.NewReader(make([]byte, 16)), limiter)
 
-	_, err := rr.Read(make([]byte, 8)) // WaitN(8) > burst
-	if err == nil {
-		t.Fatal("expected WaitN burst-exceeded error")
+	n, err := rr.Read(make([]byte, 8))
+	if err != nil {
+		t.Fatalf("read larger than burst must throttle, not fail: %v", err)
+	}
+	if n > 4 {
+		t.Fatalf("read %d bytes, want capped to burst 4", n)
+	}
+
+	got, err := io.ReadAll(rr)
+	if err != nil || len(got) != 16-n {
+		t.Fatalf("remaining read = %d bytes, err %v; want %d", len(got), err, 16-n)
 	}
 }
 
