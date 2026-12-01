@@ -266,3 +266,89 @@ func TestV1ProxyUploadHandlerRoutingErrors(t *testing.T) {
 		t.Fatalf("unreachable CP status = %d, want 500", w.Code)
 	}
 }
+
+// ---------------- URL routing bypass (?hops=&rate=) ----------------
+
+func TestBuildBypassRouting(t *testing.T) {
+	// No hops param -> normal control-plane flow.
+	if _, ok, err := buildBypassRouting("", ""); ok || err != nil {
+		t.Fatalf("empty params: ok=%v err=%v, want false/nil", ok, err)
+	}
+
+	// hops only -> rate defaults to 0 (unthrottled budget).
+	ri, ok, err := buildBypassRouting("1.2.3.4:8095", "")
+	if !ok || err != nil || len(ri.Routing) != 1 ||
+		ri.Routing[0].Hops != "1.2.3.4:8095" || ri.Routing[0].Rate != 0 {
+		t.Fatalf("hops-only: ri=%+v ok=%v err=%v", ri, ok, err)
+	}
+
+	// Multi-hop path plus explicit rate.
+	ri, ok, err = buildBypassRouting("a:8095,b:8095", "100")
+	if !ok || err != nil || ri.Routing[0].Hops != "a:8095,b:8095" || ri.Routing[0].Rate != 100 {
+		t.Fatalf("hops+rate: ri=%+v ok=%v err=%v", ri, ok, err)
+	}
+
+	// Invalid rate values are rejected.
+	for _, bad := range []string{"abc", "-5", "1.5"} {
+		if _, _, err := buildBypassRouting("a:8095", bad); err == nil {
+			t.Fatalf("rate %q must be rejected", bad)
+		}
+	}
+}
+
+// E2E: with ?hops= the proxy upload must succeed even when the configured
+// control-plane is unreachable, and the pinned hops must reach the receiver.
+func TestV1ProxyUploadHandlerBypass(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	dir := t.TempDir()
+	oldDir := LocalBaseDir
+	LocalBaseDir = dir
+	t.Cleanup(func() { LocalBaseDir = oldDir })
+	content := bytes.Repeat([]byte("bypass-route"), 100)
+	if err := os.WriteFile(filepath.Join(dir, "src.bin"), content, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	type captured struct {
+		hops string
+		body []byte
+	}
+	got := make(chan captured, 4)
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- captured{r.Header.Get(util.HeaderXHops), body}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(proxySrv.Close)
+	proxyHost := strings.TrimPrefix(proxySrv.URL, "http://")
+
+	mergeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(mergeSrv.Close)
+
+	// Deliberately unreachable: any control-plane call would fail the request.
+	setConfig(t, &config.Config{ControlHost: "http://127.0.0.1:1"})
+
+	r := gin.New()
+	r.POST("/api/v1/proxy/upload", V1ProxyUploadHandler(testLogger()))
+	us := localToRemoteUpload(dir, "src.bin", "dst.bin",
+		"http://placeholder.invalid/api/v1/proxy/upload", mergeSrv.URL)
+
+	w := postJSON(t, r, "/api/v1/proxy/upload?hops="+proxyHost+"&rate=100", us, nil)
+	if w.Code != http.StatusOK {
+		t.Fatalf("bypass status = %d, body = %s", w.Code, w.Body.String())
+	}
+	c := <-got
+	if c.hops != proxyHost {
+		t.Errorf("X-Hops = %q, want pinned %q", c.hops, proxyHost)
+	}
+	if !bytes.Equal(c.body, content) {
+		t.Errorf("proxied %d bytes, want %d", len(c.body), len(content))
+	}
+
+	// Invalid rate -> 400 before any transfer or control-plane call.
+	if w := postJSON(t, r, "/api/v1/proxy/upload?hops="+proxyHost+"&rate=abc", us, nil); w.Code != http.StatusBadRequest {
+		t.Fatalf("bad rate status = %d, want 400", w.Code)
+	}
+}

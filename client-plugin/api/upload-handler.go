@@ -102,6 +102,28 @@ func V1ClientUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 	}
 }
 
+// buildBypassRouting builds a RoutingInfo from URL query params so tests can
+// drive the proxy path WITHOUT a control-plane: ?hops=host:port[,host:port...]
+// pins the forwarding path and optional &rate=<Mbps> feeds the same limiter
+// construction as a control-plane reply (still gated by upload.RateLimitEnabled).
+// Returns ok=false when no hops param is present (normal control-plane flow).
+func buildBypassRouting(hopsParam, rateParam string) (upload.RoutingInfo, bool, error) {
+	if hopsParam == "" {
+		return upload.RoutingInfo{}, false, nil
+	}
+	var rate int64
+	if rateParam != "" {
+		parsed, err := strconv.ParseInt(rateParam, 10, 64)
+		if err != nil || parsed < 0 {
+			return upload.RoutingInfo{}, true, fmt.Errorf("invalid rate query param: %q (want non-negative Mbps integer)", rateParam)
+		}
+		rate = parsed
+	}
+	return upload.RoutingInfo{
+		Routing: []upload.PathInfo{{Hops: hopsParam, Rate: rate}},
+	}, true, nil
+}
+
 // V1ProxyUploadHandler proxy upload core handler
 // Flow: parse request -> call service B for routing -> upload file to service C -> return response
 func V1ProxyUploadHandler(logger *slog.Logger) gin.HandlerFunc {
@@ -119,11 +141,22 @@ func V1ProxyUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 			return // Error already handled inside ParseHeadersAndBuildUploadInfo with response returned
 		}
 
-		// 2. Call service B to get routing info
-		routingInfo, err := getRoutingInfoFromServiceControlPlane(uploadInfo, logPrefix, logger)
+		// 2. Routing: URL bypass first, otherwise ask the control plane.
+		// ?hops=... lets tests pin a path and skip the control-plane entirely.
+		routingInfo, bypass, err := buildBypassRouting(c.Query("hops"), c.Query("rate"))
 		if err != nil {
-			handleError(c, logger, logPrefix, http.StatusInternalServerError, "get routing info failed", err)
+			handleError(c, logger, logPrefix, http.StatusBadRequest, "invalid routing bypass params", err)
 			return
+		}
+		if bypass {
+			logger.Info("routing bypass via URL params, control-plane skipped",
+				slog.String("pre", logPrefix), slog.Any("routingInfo", routingInfo))
+		} else {
+			routingInfo, err = getRoutingInfoFromServiceControlPlane(uploadInfo, logPrefix, logger)
+			if err != nil {
+				handleError(c, logger, logPrefix, http.StatusInternalServerError, "get routing info failed", err)
+				return
+			}
 		}
 		if len(routingInfo.Routing) == 0 {
 			handleError(c, logger, logPrefix, http.StatusBadRequest, "routing info is empty", nil)
