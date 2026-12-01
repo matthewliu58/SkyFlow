@@ -4,7 +4,8 @@
 #
 # Installs Go (basic-env.sh) and Envoy (install-envoy.sh) when missing, then
 # builds and (re)starts data-proxy and data-plane via their module run.sh.
-# Existing scripts are reused as-is; this file only orchestrates them.
+# Common helpers (logging, ensure_go, apply_tuning, set_control_host) live in
+# basic-env.sh, sourced below.
 #
 # Usage:
 #   ./role-data.sh                          full setup: Go + Envoy + services
@@ -33,15 +34,10 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
-die()  { local code="${2:-1}"; printf '\033[1;31m[fail]\033[0m %s\n' "$1" >&2; exit "$code"; }
-
-usage() {
-    awk 'NR > 1 { if (/^#/) { sub(/^# ?/, ""); print } else { exit } }' "${BASH_SOURCE[0]}"
-    exit 0
-}
+# Shared bootstrap library: log/ok/warn/die, print_usage, ensure_go,
+# apply_tuning, set_control_host. Sourcing runs nothing.
+# shellcheck source=basic-env.sh
+source "$ROOT/basic-env.sh"
 
 SKIP_ENV=0
 SKIP_ENVOY=0
@@ -56,7 +52,7 @@ while [[ $# -gt 0 ]]; do
         --stop)        STOP_ONLY=1 ;;
         --control-host) CONTROL_HOST="${2:-}"; shift
                         [[ -n "$CONTROL_HOST" ]] || die "--control-host needs a URL" 1 ;;
-        --help|-h)     usage ;;
+        --help|-h)     print_usage "${BASH_SOURCE[0]}"; exit 0 ;;
         *)             die "unknown argument: $1 (see --help)" 1 ;;
     esac
     shift
@@ -69,28 +65,6 @@ if [[ $STOP_ONLY -eq 1 ]]; then
     ok "Data node services stopped"
     exit 0
 fi
-
-# ---- Go: reuse basic-env.sh only when actually missing ---------------------
-ensure_go() {
-    if command -v go >/dev/null 2>&1; then
-        ok "Go already available: $(go version)"
-        return
-    fi
-    if [[ -x /usr/local/go/bin/go ]]; then
-        export PATH="$PATH:/usr/local/go/bin"
-        ok "Go found at /usr/local/go: $(go version)"
-        return
-    fi
-    [[ $SKIP_ENV -eq 0 ]] || die "--skip-env given but Go not found in PATH" 2
-    [[ "$(uname -s)" == "Linux" ]] || die "Go auto-install supports Linux only; install Go manually or use --skip-env" 2
-    log "Installing Go via basic-env.sh"
-    bash "$ROOT/basic-env.sh" || die "basic-env.sh failed" 2
-    # Child exports do not propagate; activate Go for this process as well.
-    export GOROOT=/usr/local/go GOPATH="$HOME/go"
-    export PATH="$PATH:/usr/local/go/bin:$HOME/go/bin"
-    command -v go >/dev/null 2>&1 || die "Go still not found after basic-env.sh" 2
-    ok "Go installed: $(go version)"
-}
 
 # ---- Envoy: reuse install-envoy.sh only when actually missing --------------
 ensure_envoy() {
@@ -109,44 +83,14 @@ ensure_envoy() {
 }
 
 # ---- optional: point data-plane at the control-plane -----------------------
-set_control_host() {
-    local file="$1" url="$2"
-    [[ -f "$file" ]] || die "config not found: $file" 1
-    awk -v url="$url" '
-        /^control_host:/ { print "control_host: \"" url "\""; done = 1; next }
-        { print }
-        END { if (!done) print "control_host: \"" url "\"" }
-    ' "$file" > "$file.tmp" && mv "$file.tmp" "$file"
-    ok "data-plane control_host -> $url"
-}
+# set_control_host / ensure_go / apply_tuning come from basic-env.sh.
 
-# ---- kernel/network tuning: reuse trans-optimization.sh --------------------
-# Same semantics as the control-plane deploy flow: BBR tuning is a bonus,
-# failure never blocks service startup. Linux only; needs root (writes
-# /etc/sysctl.d and /etc/security/limits.conf).
-apply_tuning() {
-    if [[ $SKIP_TUNING -eq 1 ]]; then
-        log "Skipping network tuning (--skip-tuning)"
-        return
-    fi
-    if [[ "$(uname -s)" != "Linux" ]]; then
-        log "Skipping network tuning (Linux only)"
-        return
-    fi
-    log "Applying BBR/TCP tuning via trans-optimization.sh"
-    if [[ $EUID -eq 0 ]]; then
-        bash "$ROOT/trans-optimization.sh" || warn "tuning failed (continuing)"
-    else
-        sudo bash "$ROOT/trans-optimization.sh" || warn "tuning failed (continuing)"
-    fi
-}
-
-ensure_go
+ensure_go "$SKIP_ENV"
 ensure_envoy
-apply_tuning
+apply_tuning "$SKIP_TUNING"
 
 if [[ -n "$CONTROL_HOST" ]]; then
-    set_control_host "$ROOT/data-plane/config.yaml" "$CONTROL_HOST"
+    set_control_host "$ROOT/data-plane/config.yaml" "$CONTROL_HOST" "data-plane"
 fi
 
 # ---- build + (re)start services via module run.sh --------------------------

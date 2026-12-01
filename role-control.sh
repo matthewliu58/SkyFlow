@@ -3,8 +3,8 @@
 # role-control.sh -- bootstrap a CONTROL node (control-plane VM).
 #
 # Installs Go (basic-env.sh) when missing, then builds and (re)starts
-# control-plane via its module run.sh. Existing scripts are reused as-is;
-# this file only orchestrates them.
+# control-plane via its module run.sh. Common helpers (logging, ensure_go,
+# apply_tuning) live in basic-env.sh, sourced below.
 #
 # Usage:
 #   ./role-control.sh                     full setup: Go + control-plane
@@ -36,15 +36,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CFG="$ROOT/control-plane/config.yaml"
 
-log()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
-ok()   { printf '\033[1;32m[ok]\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[warn]\033[0m %s\n' "$*" >&2; }
-die()  { local code="${2:-1}"; printf '\033[1;31m[fail]\033[0m %s\n' "$1" >&2; exit "$code"; }
-
-usage() {
-    awk 'NR > 1 { if (/^#/) { sub(/^# ?/, ""); print } else { exit } }' "${BASH_SOURCE[0]}"
-    exit 0
-}
+# Shared bootstrap library: log/ok/warn/die, print_usage, ensure_go,
+# apply_tuning. Sourcing runs nothing.
+# shellcheck source=basic-env.sh
+source "$ROOT/basic-env.sh"
 
 SKIP_ENV=0
 SKIP_TUNING=0
@@ -57,7 +52,7 @@ while [[ $# -gt 0 ]]; do
         --stop)      STOP_ONLY=1 ;;
         --server-ip) SERVER_IP="${2:-}"; shift
                      [[ -n "$SERVER_IP" ]] || die "--server-ip needs an IP" 1 ;;
-        --help|-h)   usage ;;
+        --help|-h)   print_usage "${BASH_SOURCE[0]}"; exit 0 ;;
         *)           die "unknown argument: $1 (see --help)" 1 ;;
     esac
     shift
@@ -69,28 +64,6 @@ if [[ $STOP_ONLY -eq 1 ]]; then
     ok "Control node service stopped"
     exit 0
 fi
-
-# ---- Go: reuse basic-env.sh only when actually missing ---------------------
-ensure_go() {
-    if command -v go >/dev/null 2>&1; then
-        ok "Go already available: $(go version)"
-        return
-    fi
-    if [[ -x /usr/local/go/bin/go ]]; then
-        export PATH="$PATH:/usr/local/go/bin"
-        ok "Go found at /usr/local/go: $(go version)"
-        return
-    fi
-    [[ $SKIP_ENV -eq 0 ]] || die "--skip-env given but Go not found in PATH" 2
-    [[ "$(uname -s)" == "Linux" ]] || die "Go auto-install supports Linux only; install Go manually or use --skip-env" 2
-    log "Installing Go via basic-env.sh"
-    bash "$ROOT/basic-env.sh" || die "basic-env.sh failed" 2
-    # Child exports do not propagate; activate Go for this process as well.
-    export GOROOT=/usr/local/go GOPATH="$HOME/go"
-    export PATH="$PATH:/usr/local/go/bin:$HOME/go/bin"
-    command -v go >/dev/null 2>&1 || die "Go still not found after basic-env.sh" 2
-    ok "Go installed: $(go version)"
-}
 
 # ---- optional: render config.yaml for this machine -------------------------
 render_server_ip() {
@@ -121,29 +94,10 @@ render_server_ip() {
     ok "config.yaml rendered for $ip (single-node cluster)"
 }
 
-# ---- kernel/network tuning: reuse trans-optimization.sh --------------------
-# Same semantics as the control-plane deploy flow: BBR tuning is a bonus,
-# failure never blocks service startup. Linux only; needs root (writes
-# /etc/sysctl.d and /etc/security/limits.conf).
-apply_tuning() {
-    if [[ $SKIP_TUNING -eq 1 ]]; then
-        log "Skipping network tuning (--skip-tuning)"
-        return
-    fi
-    if [[ "$(uname -s)" != "Linux" ]]; then
-        log "Skipping network tuning (Linux only)"
-        return
-    fi
-    log "Applying BBR/TCP tuning via trans-optimization.sh"
-    if [[ $EUID -eq 0 ]]; then
-        bash "$ROOT/trans-optimization.sh" || warn "tuning failed (continuing)"
-    else
-        sudo bash "$ROOT/trans-optimization.sh" || warn "tuning failed (continuing)"
-    fi
-}
+# ---- kernel/network tuning comes from basic-env.sh (apply_tuning) ----------
 
-ensure_go
-apply_tuning
+ensure_go "$SKIP_ENV"
+apply_tuning "$SKIP_TUNING"
 
 [[ -f "$CFG" ]] || die "config not found: $CFG" 1
 if [[ -n "$SERVER_IP" ]]; then

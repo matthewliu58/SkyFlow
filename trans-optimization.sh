@@ -1,14 +1,26 @@
 #!/bin/bash
 
-
-if sudo dmidecode -s system-manufacturer 2>/dev/null | grep -qi "vultr"; then
-    echo "==> Vultr machine detected, disabling UFW firewall..."
-    sudo ufw disable
-    sudo systemctl stop ufw
-    sudo systemctl disable ufw
+# Vultr UFW disable is shared with basic-env.sh (disable_ufw_on_vultr). This
+# script is also executed standalone on remote VMs by the control-plane deploy
+# flow, where basic-env.sh may not sit next to it; keep an inline fallback for
+# that case (kept in sync with the library helper).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ -r "$SCRIPT_DIR/basic-env.sh" ]]; then
+    # shellcheck source=basic-env.sh
+    source "$SCRIPT_DIR/basic-env.sh"
 else
-    echo "==> Not Vultr machine, skip UFW disable"
+    disable_ufw_on_vultr() {
+        if sudo dmidecode -s system-manufacturer 2>/dev/null | grep -qi "vultr"; then
+            echo "==> Vultr machine detected, disabling UFW firewall..."
+            sudo ufw disable
+            sudo systemctl stop ufw
+            sudo systemctl disable ufw
+        else
+            echo "==> Not Vultr machine, skip UFW disable"
+        fi
+    }
 fi
+disable_ufw_on_vultr
 
 #==============================
 # Debian 12 cross-ocean large-file BBR optimization
