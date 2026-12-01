@@ -180,6 +180,8 @@ gofmt -l . && go vet ./... && go test -race ./...
 
 All 15 packages covered: unit tests (splitting/rate limiting/config parsing), regression tests (bypass params, largefile range splitting/timeout/backfill), end-to-end tests (`upload/e2e_test.go`, local source + httptest receiver with byte-level verification), and GCS emulator integration tests.
 
+Manual acceptance cases against live storage (payloads, expected responses, failure modes, `sha256sum` round-trip verification) live in [TESTING.md](TESTING.md).
+
 ## Known Limitations
 
 - S3 destination compose is client-side (download parts then re-upload): double traffic, and objects >5GB fail; the server-side multipart refactor is deliberately deferred
