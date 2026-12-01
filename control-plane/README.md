@@ -98,7 +98,7 @@ Whole-machine bootstrap (repo root):
 
 ```bash
 ./role-control.sh --server-ip <this-machine-public-IP>
-# optional: --skip-env --skip-tuning --stop
+# optional: --skip-env --stop
 ```
 
 Note: `bandwidth-price.json` and `probe-targets.json` are loaded from the executable's directory; if price lookups return zero in local tests, make sure the JSON sits next to the binary.

@@ -150,7 +150,7 @@ Whole-machine bootstrap (repo root):
 
 ```bash
 ./role-client.sh --control-host http://<control-node-IP>:8081
-# optional: --skip-env (Go already installed), --skip-tuning (skip BBR/TCP tuning), --stop
+# optional: --skip-env (Go already installed), --stop
 ```
 
 Logs: `log/app.log` (application), `nohup.out` (background process stdout).

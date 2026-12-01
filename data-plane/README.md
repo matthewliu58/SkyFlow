@@ -64,7 +64,7 @@ Whole-machine bootstrap (repo root; a data node = data-proxy + data-plane):
 
 ```bash
 ./role-data.sh --control-host http://<control-node-IP>:8081
-# optional: --skip-env --skip-envoy --skip-tuning --stop
+# optional: --skip-env --skip-envoy --stop
 ```
 
 Logs: `log/app.log`.

@@ -46,9 +46,9 @@ Three node roles, one command each (installs Go/Envoy, applies BBR/TCP tuning, b
 ./role-client.sh --control-host http://<control-node-IP>:8081
 ```
 
-Common flags: `--skip-env` (Go already installed), `--skip-tuning`, `--stop`. Restart a single module via its own `run.sh`.
+Common flags: `--skip-env` (Go already installed), `--stop`. Restart a single module via its own `run.sh`. Kernel/network tuning is manual: the role scripts never invoke it. Run `sudo ./trans-optimization.sh` yourself on a node when you want BBR/TCP tuning.
 
-Bootstrap scripts share one common library: `basic-env.sh` is both a sourceable function library (console helpers, `ensure_go`, `apply_tuning`, `set_control_host`, Vultr UFW disable, Go/apt-tool installers) and a standalone machine installer (`bash basic-env.sh`). The `role-*.sh` scripts source it instead of keeping private copies; `trans-optimization.sh` reuses its UFW helper when co-located and keeps an inline fallback for standalone remote execution by the control-plane deploy flow.
+Bootstrap scripts share one common library: `basic-env.sh` is both a sourceable function library (console helpers, `ensure_go`, `set_control_host`, Vultr UFW disable, Go/apt-tool installers) and a standalone machine installer (`bash basic-env.sh`). The `role-*.sh` scripts source it instead of keeping private copies.
 
 Start a transfer (details in the [client-plugin README](client-plugin/README.md)):
 
