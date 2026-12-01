@@ -34,6 +34,17 @@ Rules that apply to every case:
 6. All samples use fake values: bucket `skyflow-demo-bucket`, keys
    `AKIAIOSFODNN7EXAMPLE` / `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY`, trace ID
    `abc12`, host `127.0.0.1`. Never paste a working key pair into this file.
+7. Run `curl` from the directory that holds the payload, or pass an absolute
+   path (`--data-binary @/abs/path/payload.json`). If the file cannot be read,
+   curl only warns and sends an **empty** body, so the client answers
+   `{"error":"Failed to parse request body: EOF"}`. `EOF` means "zero bytes
+   received", never "bad JSON" — malformed JSON reports
+   `invalid character ... looking for beginning of value` instead.
+8. A failed chunk is retried, not fatal. The checker re-queues every chunk older
+   than `ChunkExpireTime` (2 min) until `UploadTimeout` (5 min) expires, so a hop
+   that refuses connections looks like "curl hangs with no output" for up to
+   5 minutes instead of failing fast. **Probe the first hop before triggering**
+   (`curl -s -o /dev/null -w '%{http_code}\n' http://<HOP>/health`).
 
 ---
 
@@ -464,7 +475,8 @@ $ s3cmd ... ls s3://skyflow-demo-bucket/demo/
 ## Case 3: Proxy upload through an Envoy relay
 
 One relay node in the middle: the client talks to the relay's Envoy, Envoy picks a
-local data-proxy, and that data-proxy forwards to storage.
+local data-proxy, and that data-proxy forwards to storage. The relay's Envoy can
+be started by hand or by the control-plane — both paths are in 3.2.
 
 ```
 client (:8080) --http--> relay Envoy (:8090) --http--> relay data-proxy (:8095) --https PUT--> bucket/<key>
@@ -472,15 +484,125 @@ client (:8080) --http--> relay Envoy (:8090) --http--> relay data-proxy (:8095) 
 
 ### 3.1 Preconditions
 
-Envoy is up and has at least one healthy backend:
+Envoy is up and has at least one healthy backend. Three checks, all must pass:
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' http://<RELAY_IP>:8090/health   # expect 200
+curl -s -o /dev/null -w 'ready=%{http_code}\n'   http://<RELAY_IP>:9901/ready      # expect 200 (body: LIVE)
+curl -s http://<RELAY_IP>:9901/clusters | grep <DATA_PROXY_IP>:8095                # expect ...::/healthy
+curl -s -o /dev/null -w 'via_envoy=%{http_code}\n' http://<RELAY_IP>:8090/health   # expect 200
 ```
 
-A `503` here with `no healthy upstream` means the backend list is empty. Register
-data-proxies through the control-plane (port `8081`), which then hot-reloads the
-relay's Envoy via its admin port `9901`:
+`9901` is Envoy's admin port, `8090` is the listener the client actually uses.
+A `503 no healthy upstream` on the last check means the backend list is empty —
+see 3.2.
+
+### 3.2 Bringing Envoy up (two supported ways)
+
+Case 3 needs an Envoy process; how it got there does not matter to the client.
+Pick **one** way: both want `:8090` and will fight over it.
+
+**Option A — static config.** Smallest footprint, no control-plane, backend
+hardcoded. Replace `127.0.0.1` with the data-proxy IP if it lives elsewhere:
+
+```bash
+cat > /root/envoy.yaml <<'YAML'
+admin:
+  address:
+    socket_address:
+      address: 127.0.0.1
+      port_value: 9901
+
+static_resources:
+  listeners:
+    - name: listener_8090
+      address:
+        socket_address:
+          address: 0.0.0.0
+          port_value: 8090
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: ingress_http_8090
+                access_log:
+                  - name: envoy.access_logs.file
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+                      path: /root/all_listeners_business.log
+                route_config:
+                  name: local_route_8090
+                  virtual_hosts:
+                    - name: local_service_8090
+                      domains: ["*"]
+                      routes:
+                        - match:
+                            prefix: "/"
+                          route:
+                            cluster: target_cluster
+                http_filters:
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+  clusters:
+    - name: target_cluster
+      connect_timeout: 0.25s
+      type: STATIC
+      lb_policy: ROUND_ROBIN
+      health_checks:
+        - timeout: 1s
+          interval: 5s
+          unhealthy_threshold: 2
+          healthy_threshold: 2
+          http_health_check:
+            path: "/health"
+      load_assignment:
+        cluster_name: target_cluster
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address:
+                      address: 127.0.0.1
+                      port_value: 8095
+YAML
+
+nohup /root/envoy -c /root/envoy.yaml --log-level info --log-path /root/envoy.log \
+  --drain-time-s 30 --parent-shutdown-time-s 60 > /root/envoy-stdout.log 2>&1 &
+
+sleep 2
+curl -s -o /dev/null -w 'via_envoy=%{http_code}\n' http://127.0.0.1:8090/health
+```
+
+**Option B — let the control-plane start it.** Use this when you want the whole
+control-node role up (`/root/SkyFlow/role-control.sh`) plus dynamic backend
+registration and scaling. Things that are easy to miss:
+
+- Envoy must already be installed: `role-control.sh` starts Envoy, it does not
+  install it (`ls -l /root/envoy`, otherwise `bash install-envoy.sh`).
+- `control-plane/config.yaml` drives everything: `envoy_path`,
+  `envoy_config` (default `/root/envoy-mini.yaml`, rendered — do not hand-edit),
+  and `proxy.ips` + hardcoded port `8095` as the backend list. For a single host
+  set `server_list`, `server_ip` and `proxy.ips` to `127.0.0.1`.
+- Kill a leftover Envoy first. Otherwise the new instance cannot bind `:8090`,
+  that failure is **not fatal**, and you silently keep running the old one:
+  `pkill -x envoy`.
+- Startup wipes `data_dir` (`/root/etcd`) and needs `:2379`/`:2380` free.
+
+```bash
+pkill -x envoy; sleep 1
+cd /root/SkyFlow
+bash role-control.sh --skip-env --server-ip 127.0.0.1
+# then re-run the three checks from 3.1
+```
+
+Restarting has the same trap: `role-control.sh --stop` stops only the
+control-plane, the Envoy child survives
+(`bash role-control.sh --stop && pkill -x envoy`).
+
+**Registering backends (Option B, multiple data-proxies).** The control-plane
+rewrites the config and hot-reloads Envoy through its admin port `9901`:
 
 ```bash
 curl -X POST http://<CONTROL_IP>:8081/envoy/cfg/setTargetIps \
@@ -488,7 +610,7 @@ curl -X POST http://<CONTROL_IP>:8081/envoy/cfg/setTargetIps \
   -d '[{"ip":"<DATA_PROXY_IP>","port":8095}]'
 ```
 
-### 3.2 Trigger
+### 3.3 Trigger
 
 Only `hops[0]` changes relative to Case 2:
 
@@ -518,7 +640,7 @@ Expect **no** `current_index=2` line: Envoy is transparent, so the relay's
 data-proxy still sees `x-index: 1` and jumps straight to `hops[1]`. The relay's own
 address in `hops[0]` exists only for the client's URL and the signature host.
 
-### 3.3 Chaining more relays
+### 3.4 Chaining more relays
 
 Each extra relay is one more middle hop, always on `8090`:
 
@@ -529,20 +651,39 @@ Each extra relay is one more middle hop, always on `8090`:
 data-proxy increments `x-index` on every forward (`1 -> 2 -> 3`), so each node
 consumes the next element. `host:port` stays mandatory for every element.
 
-### 3.4 Verification
+### 3.5 Verification
 
 Identical to [1.4](#14-verification-end-to-end-integrity-with-sha256sum), including
 the client-side compose caveat from 2.5.
 
-### 3.5 Failure modes
+### 3.6 Failure modes
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| `dial tcp <ip>:8090: connect: connection refused` on every part | nothing listens on `:8090`: Envoy was never started, died, or the port is wrong | start it (3.2); `pgrep -a envoy`; `ss -lntp \| grep 8090` |
 | `503 no healthy upstream` (plain text from Envoy) | backend list empty or all unhealthy | register `IP:8095`; check data-proxy `/health` |
 | `503` plus `Forward index out of range` in relay log | `hops` truncated to one element | include the destination |
 | relay log shows `current_index=2` on the first request | a stale `x-index` header was injected upstream | nothing between client and data-proxy may rewrite `x-index` |
-| `Connection refused` on `:8090` | Envoy not running / wrong port | `curl :8090/health`; check the Envoy listener |
 | `403 SignatureDoesNotMatch` | last hop host differs from `dest.interface.endpoint` host | keep both identical |
+| `{"error":"Failed to parse request body: EOF"}` | curl sent an empty body because the payload path was wrong | `cd` into the payload directory or use `--data-binary @/abs/path/payload.json` (Conventions rule 7) |
+| curl prints nothing for ~5 minutes, then errors | chunks fail and are retried until `UploadTimeout` expires, not fail-fast | read the client log: `chunk transfer failed` carries the real cause |
+
+What a dead first hop looks like on the client (`log/app.log`), trace ID and
+object names sanitized:
+
+```text
+# first attempt: instant refusal on every part
+... msg="upload url" pre=abc12 url=http://127.0.0.1:8090/skyflow-demo-bucket/demo/test_1g.bin.part.00003
+... level=ERROR msg="UploadFile failed, _Time" pre=abc12 objectName=demo/test_1g.bin.part.00003 err="Put \"http://127.0.0.1:8090/skyflow-demo-bucket/demo/test_1g.bin.part.00003\": dial tcp 127.0.0.1:8090: connect: connection refused"
+... level=ERROR msg="chunk transfer failed, marked as failed" pre=abc12 index=3 err="... connection refused"
+... level=ERROR msg="handle task" pre=abc12 worker=0 err="... connection refused"
+
+# ~2 minutes later the checker re-queues every chunk and the loop repeats,
+# so `curl` stays silent until UploadTimeout (5 min) fires
+... level=WARN msg="Chunk checker detect expired chunks" pre=abc12 expired_indexes="map[0:... 7:...]"
+... level=WARN msg=ChunkExpired pre=abc12 indexes="map[0:... 7:...]"
+... level=INFO msg=StartChunkSubmitLoop pre=abc12 fileName=demo/test_1g.bin
+```
 
 ---
 
