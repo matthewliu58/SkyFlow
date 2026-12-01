@@ -18,8 +18,6 @@
 #   install_go                     download + unpack Go, persist env in bashrc
 #   ensure_go [skip]               reuse Go if present, else install (skip=1
 #                                  forbids installing); Linux-only install
-#   apply_tuning [skip]            BBR/TCP tuning via trans-optimization.sh;
-#                                  failure never blocks the caller (skip=1 off)
 #   set_control_host FILE URL TAG  rewrite control_host in a module config.yaml
 #
 # Auto-install targets Linux VMs (apt). Sourcing on other platforms is safe:
@@ -132,28 +130,6 @@ ensure_go() {
     activate_go_env
     command -v go >/dev/null 2>&1 || die "Go still not found after basic-env.sh" 2
     ok "Go installed: $(go version)"
-}
-
-# apply_tuning [skip] -- BBR/TCP kernel tuning via trans-optimization.sh.
-# Same semantics as the control-plane deploy flow: tuning is a bonus, failure
-# never blocks service startup. Linux only; needs root (writes /etc/sysctl.d
-# and /etc/security/limits.conf).
-apply_tuning() {
-    local skip="${1:-0}"
-    if [[ $skip -eq 1 ]]; then
-        log "Skipping network tuning (--skip-tuning)"
-        return
-    fi
-    if [[ "$(uname -s)" != "Linux" ]]; then
-        log "Skipping network tuning (Linux only)"
-        return
-    fi
-    log "Applying BBR/TCP tuning via trans-optimization.sh"
-    if [[ $EUID -eq 0 ]]; then
-        bash "$SKYFLOW_ROOT/trans-optimization.sh" || warn "tuning failed (continuing)"
-    else
-        sudo bash "$SKYFLOW_ROOT/trans-optimization.sh" || warn "tuning failed (continuing)"
-    fi
 }
 
 # set_control_host FILE URL TAG -- rewrite (or append) control_host in a

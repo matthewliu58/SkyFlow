@@ -4,14 +4,16 @@
 #
 # Installs Go (basic-env.sh) and Envoy (install-envoy.sh) when missing, then
 # builds and (re)starts data-proxy and data-plane via their module run.sh.
-# Common helpers (logging, ensure_go, apply_tuning, set_control_host) live in
-# basic-env.sh, sourced below.
+# Common helpers (logging, ensure_go, set_control_host) live in basic-env.sh,
+# sourced below.
+#
+# Kernel/network tuning is NOT part of this flow: run trans-optimization.sh
+# manually on the node first if you want BBR/TCP tuning.
 #
 # Usage:
 #   ./role-data.sh                          full setup: Go + Envoy + services
 #   ./role-data.sh --skip-env               skip Go install (already present)
 #   ./role-data.sh --skip-envoy             skip Envoy install
-#   ./role-data.sh --skip-tuning            skip BBR/TCP kernel tuning
 #   ./role-data.sh --control-host URL       point data-plane at a control-plane
 #                                           (rewrites data-plane/config.yaml
 #                                           control_host before starting)
@@ -23,8 +25,7 @@
 #     / --skip-envoy with the tools already installed.
 #   - Start order matches control-plane's deploy flow: data-proxy first,
 #     then data-plane. Envoy is installed but NOT started here.
-#   - Network tuning (trans-optimization.sh) runs before the services start;
-#     like the deploy flow, a tuning failure never blocks startup.
+#   - Network tuning is manual: this script never invokes trans-optimization.sh.
 #   - Envoy binary location follows install-envoy.sh: /root/envoy.
 #
 # Exit codes:
@@ -35,20 +36,18 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Shared bootstrap library: log/ok/warn/die, print_usage, ensure_go,
-# apply_tuning, set_control_host. Sourcing runs nothing.
+# set_control_host. Sourcing runs nothing.
 # shellcheck source=basic-env.sh
 source "$ROOT/basic-env.sh"
 
 SKIP_ENV=0
 SKIP_ENVOY=0
-SKIP_TUNING=0
 STOP_ONLY=0
 CONTROL_HOST=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --skip-env)    SKIP_ENV=1 ;;
         --skip-envoy)  SKIP_ENVOY=1 ;;
-        --skip-tuning) SKIP_TUNING=1 ;;
         --stop)        STOP_ONLY=1 ;;
         --control-host) CONTROL_HOST="${2:-}"; shift
                         [[ -n "$CONTROL_HOST" ]] || die "--control-host needs a URL" 1 ;;
@@ -83,11 +82,10 @@ ensure_envoy() {
 }
 
 # ---- optional: point data-plane at the control-plane -----------------------
-# set_control_host / ensure_go / apply_tuning come from basic-env.sh.
+# set_control_host / ensure_go come from basic-env.sh.
 
 ensure_go "$SKIP_ENV"
 ensure_envoy
-apply_tuning "$SKIP_TUNING"
 
 if [[ -n "$CONTROL_HOST" ]]; then
     set_control_host "$ROOT/data-plane/config.yaml" "$CONTROL_HOST" "data-plane"

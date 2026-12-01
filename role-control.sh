@@ -3,13 +3,15 @@
 # role-control.sh -- bootstrap a CONTROL node (control-plane VM).
 #
 # Installs Go (basic-env.sh) when missing, then builds and (re)starts
-# control-plane via its module run.sh. Common helpers (logging, ensure_go,
-# apply_tuning) live in basic-env.sh, sourced below.
+# control-plane via its module run.sh. Common helpers (logging, ensure_go)
+# live in basic-env.sh, sourced below.
+#
+# Kernel/network tuning is NOT part of this flow: run trans-optimization.sh
+# manually on the node first if you want BBR/TCP tuning.
 #
 # Usage:
 #   ./role-control.sh                     full setup: Go + control-plane
 #   ./role-control.sh --skip-env          skip Go install (already present)
-#   ./role-control.sh --skip-tuning       skip BBR/TCP kernel tuning
 #   ./role-control.sh --server-ip IP      render config.yaml for THIS machine
 #                                         (server_ip, server_list, node.ip.public)
 #   ./role-control.sh --stop              stop control-plane
@@ -18,8 +20,7 @@
 # Notes:
 #   - Auto-install targets Linux VMs (apt). On other systems use --skip-env
 #     with Go already installed.
-#   - Network tuning (trans-optimization.sh) runs before the service starts;
-#     like the deploy flow, a tuning failure never blocks startup.
+#   - Network tuning is manual: this script never invokes trans-optimization.sh.
 #   - control-plane embeds etcd (:2379/:2380) and serves the API on :8081.
 #     config.yaml server_ip must be reachable on THIS machine and data_dir
 #     must be writable; main.go WIPES data_dir on every startup. Without
@@ -36,19 +37,17 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CFG="$ROOT/control-plane/config.yaml"
 
-# Shared bootstrap library: log/ok/warn/die, print_usage, ensure_go,
-# apply_tuning. Sourcing runs nothing.
+# Shared bootstrap library: log/ok/warn/die, print_usage, ensure_go.
+# Sourcing runs nothing.
 # shellcheck source=basic-env.sh
 source "$ROOT/basic-env.sh"
 
 SKIP_ENV=0
-SKIP_TUNING=0
 STOP_ONLY=0
 SERVER_IP=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --skip-env)  SKIP_ENV=1 ;;
-        --skip-tuning) SKIP_TUNING=1 ;;
         --stop)      STOP_ONLY=1 ;;
         --server-ip) SERVER_IP="${2:-}"; shift
                      [[ -n "$SERVER_IP" ]] || die "--server-ip needs an IP" 1 ;;
@@ -94,10 +93,9 @@ render_server_ip() {
     ok "config.yaml rendered for $ip (single-node cluster)"
 }
 
-# ---- kernel/network tuning comes from basic-env.sh (apply_tuning) ----------
+# ---- Go environment comes from basic-env.sh (ensure_go) --------------------
 
 ensure_go "$SKIP_ENV"
-apply_tuning "$SKIP_TUNING"
 
 [[ -f "$CFG" ]] || die "config not found: $CFG" 1
 if [[ -n "$SERVER_IP" ]]; then
