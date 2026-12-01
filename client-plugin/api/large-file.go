@@ -17,9 +17,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const (
-	LargeFileUploadTimeout = 5 * time.Minute
-)
+// LargeFileUploadTimeout bounds the WHOLE multi-node transfer (fan-out wait
+// plus final compose). It is a var so tests can shrink it; 30 minutes leaves
+// headroom for GB-scale files that the old 5-minute budget could not fit.
+var LargeFileUploadTimeout = 30 * time.Minute
 
 // nodePort is the port every proxy/client node listens on. A variable (not a
 // constant) so tests can redirect tasks to an ephemeral fake node.
@@ -64,7 +65,14 @@ func handleLargeUpload(c *gin.Context, directMode bool, logPrefix string, logger
 	if err != nil {
 		return // Error already handled inside ParseHeadersAndBuildUploadInfo with response returned
 	}
-	fileOps := upload.NewFileOperateInterfaces(directMode, largeFile.Upload, logPrefix, logger)
+	up := largeFile.Upload
+	// Local-disk sources default to the configured base dir, mirroring the
+	// single-file handler; without this the coordinator's GetFileSize would
+	// look in the wrong directory when the request omits proxy.local_dir.
+	if up.Source.Type == util.LocalDisk && up.Proxy.LocalDir == "" {
+		up.Proxy.LocalDir = LocalBaseDir
+	}
+	fileOps := upload.NewFileOperateInterfaces(directMode, up, logPrefix, logger)
 
 	// Compose may take much longer than the size query; align with the node
 	// upload timeout instead of a short 10s budget.
@@ -74,7 +82,6 @@ func handleLargeUpload(c *gin.Context, directMode bool, logPrefix string, logger
 		logger.Info("Large upload context canceled", slog.String("pre", logPrefix))
 	}()
 
-	up := largeFile.Upload
 	if fileOps.GetFileSize == nil {
 		err := fmt.Errorf("GetFileSize is nil")
 		logger.Error("GetFileSize is nil", slog.String("pre", logPrefix), slog.String("error", err.Error()))
@@ -89,7 +96,9 @@ func handleLargeUpload(c *gin.Context, directMode bool, logPrefix string, logger
 		logger.Info("GetFileSize success", slog.String("pre", logPrefix), slog.Int64("size", l))
 	}
 
-	list, err := ProcessLargeFileUpload(directMode, largeFile, l, logPrefix, logger)
+	// Pass the resolved copy (up) so fan-out tasks inherit the backfilled
+	// local_dir as well.
+	list, err := ProcessLargeFileUpload(ctx, directMode, LargeFile{VMs: largeFile.VMs, Upload: up}, l, logPrefix, logger)
 	if err != nil {
 		handleError(c, logger, logPrefix, http.StatusInternalServerError, "ProcessLargeFileUpload failed", err)
 		return
@@ -136,7 +145,7 @@ func ParseHeadersAndBuildUploadInfo_(c *gin.Context, logPrefix string, logger *s
 }
 
 // Function returns: []string (split file name list), error
-func ProcessLargeFileUpload(directMode bool, largeFile LargeFile, size int64, logPrefix string, logger *slog.Logger) ([]string, error) {
+func ProcessLargeFileUpload(ctx context.Context, directMode bool, largeFile LargeFile, size int64, logPrefix string, logger *slog.Logger) ([]string, error) {
 	// Store split file name list
 	var splitFileNames []string
 
@@ -157,9 +166,14 @@ func ProcessLargeFileUpload(directMode bool, largeFile LargeFile, size int64, lo
 	}
 
 	file := largeFile.Upload.File
-	if file.FileLength == 0 {
-		file.FileLength = size
-		logger.Info("file length is 0, using provided size",
+	if file.FileStart < 0 || file.FileStart >= size {
+		return nil, fmt.Errorf("file_start(%d) out of range for file size(%d)", file.FileStart, size)
+	}
+	if file.FileLength <= 0 {
+		// "Rest of the file" starts at FileStart, not at 0: using the full
+		// size here would push the last VM's range past EOF and fail its split.
+		file.FileLength = size - file.FileStart
+		logger.Info("file length not positive, using remaining bytes from file_start",
 			slog.String("pre", logPrefix),
 			slog.String("func", "ProcessLargeFileUpload"),
 			slog.Int64("file_length", file.FileLength),
@@ -169,6 +183,9 @@ func ProcessLargeFileUpload(directMode bool, largeFile LargeFile, size int64, lo
 	// 2. Calculate total weight and bytes per VM
 	totalWeight := int64(0)
 	for _, vm := range largeFile.VMs {
+		if vm.Weight < 0 {
+			return nil, fmt.Errorf("VM weight cannot be negative (ip=%s, weight=%d)", vm.IP, vm.Weight)
+		}
 		totalWeight += vm.Weight
 	}
 	logger.Info("VM total weight calculation complete",
@@ -278,7 +295,9 @@ func ProcessLargeFileUpload(directMode bool, largeFile LargeFile, size int64, lo
 				return
 			}
 
-			req, err := http.NewRequest("POST", url, bytes.NewBuffer(jsonData))
+			// Bind the request to the handler context so the overall timeout
+			// actually cancels in-flight node requests instead of leaking them.
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewBuffer(jsonData))
 			if err != nil {
 				mu.Lock()
 				finalErr := fmt.Errorf("failed to create request (%s): %v", ip, err)
@@ -373,8 +392,9 @@ func ProcessLargeFileUpload(directMode bool, largeFile LargeFile, size int64, lo
 	case <-done:
 		// All goroutines completed normally
 	case <-time.After(LargeFileUploadTimeout):
-		// Timeout triggered. Workers may still be running and appending to
-		// errs under mu, so do NOT touch errs here; just return the error.
+		// Timeout triggered. Workers may still be appending to errs under mu,
+		// so do NOT touch errs here; just return the error. The caller's
+		// deferred cancel aborts the in-flight node requests bound to ctx.
 		finalErr := fmt.Errorf("upload task timed out (timeout: %v), some VMs may not have completed", LargeFileUploadTimeout)
 		logger.Error("upload task timed out",
 			slog.String("pre", logPrefix),

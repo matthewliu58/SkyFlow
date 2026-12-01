@@ -90,3 +90,34 @@ func TestAccessLogMiddleware(t *testing.T) {
 		}
 	}
 }
+
+// The multi-client largefile endpoints were once commented out; assert the
+// full route table so they cannot silently disappear again.
+func TestRegisterRoutes(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	registerRoutes(r, slog.New(slog.NewTextHandler(&safeBuffer{}, nil)))
+
+	want := []string{
+		"/api/v1/proxy/upload",
+		"/api/v1/proxy/largefile/upload",
+		"/api/v1/client/upload",
+		"/api/v1/client/largefile/upload",
+		"/api/v1/chunk/upload",
+		"/api/v1/chunk/merge",
+	}
+	got := map[string]bool{}
+	for _, ri := range r.Routes() {
+		if ri.Method == http.MethodPost {
+			got[ri.Path] = true
+		}
+	}
+	for _, path := range want {
+		if !got[path] {
+			t.Errorf("POST %s not registered", path)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("route table = %v, want exactly %d POST routes", got, len(want))
+	}
+}

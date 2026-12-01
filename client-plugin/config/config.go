@@ -3,10 +3,11 @@ package config
 import (
 	"client-plugin/util"
 	"fmt"
-	"gopkg.in/yaml.v3"
 	"log/slog"
 	"os"
 	"path/filepath"
+
+	"gopkg.in/yaml.v3"
 )
 
 var (
@@ -16,10 +17,10 @@ var (
 
 // Config is the top-level struct, corresponding to yaml configuration
 type Config struct {
-	Port              string `yaml:"port"`           // Service port
-	ControlHost       string `yaml:"control_host"`   // Control plane API address
-	LocalBaseDir      string `yaml:"local_base_dir"` // Local upload directory
-	GCPServiceAccount string `yaml:"gcpCfgservice_account"`
+	Port              string `yaml:"port"`                // Service port
+	ControlHost       string `yaml:"control_host"`        // Control plane API address
+	LocalBaseDir      string `yaml:"local_base_dir"`      // Local upload directory
+	GCPServiceAccount string `yaml:"gcp_service_account"` // GCP service account JSON path
 }
 
 // ReadYamlConfig reads the config.yaml file in the same directory

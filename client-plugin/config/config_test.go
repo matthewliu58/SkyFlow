@@ -52,7 +52,9 @@ func testLogger() *slog.Logger {
 func TestReadYamlConfigSuccess(t *testing.T) {
 	stubPublicIP(t, "1.2.3.4\n", nil)
 	path := configPathNextToExe(t)
-	yaml := "port: \"9090\"\ncontrol_host: \"http://cp:8080\"\nlocal_base_dir: \"/tmp/base\"\ngcpCfgservice_account: \"/tmp/sa.json\"\n"
+	// Regression: the yaml key must match the shipped config.yaml spelling
+	// (gcp_service_account); a mismatched tag silently loads an empty path.
+	yaml := "port: \"9090\"\ncontrol_host: \"http://cp:8080\"\nlocal_base_dir: \"/tmp/base\"\ngcp_service_account: \"/tmp/sa.json\"\n"
 	if err := os.WriteFile(path, []byte(yaml), 0644); err != nil {
 		t.Fatal(err)
 	}
