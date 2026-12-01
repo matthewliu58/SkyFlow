@@ -136,7 +136,7 @@ local_base_dir: "/root/storage/"              # default dir for local-disk sourc
 gcp_service_account: "/root/gcp-service-account.json"  # path to the GCS service account JSON
 ```
 
-Note: config is loaded from the **executable's directory**; the binary and config.yaml must sit together (run.sh guarantees this).
+Note: config is loaded from the **executable's directory**; the binary and config.yaml must sit together (run.sh guarantees this). `local_base_dir` is created at startup (including missing parents); if it is empty or cannot be created, the process logs `local_base_dir not usable` and exits immediately instead of failing mid-transfer.
 
 ## Build & Run
 

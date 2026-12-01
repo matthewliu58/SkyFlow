@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -63,6 +65,39 @@ func TestSourceHandler(t *testing.T) {
 	withGroup.Info("x", "k", "v")
 	if !strings.Contains(buf3.String(), "g.k=v") {
 		t.Fatalf("WithGroup lost group: %s", buf3.String())
+	}
+}
+
+// ensureLocalBaseDir must create the configured staging directory (including
+// missing parents) at startup, tolerate re-runs, and reject invalid values.
+func TestEnsureLocalBaseDir(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "nested", "storage")
+
+	if err := ensureLocalBaseDir(dir); err != nil {
+		t.Fatalf("create nested dir: %v", err)
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		t.Fatalf("dir missing after ensure: %v", err)
+	}
+
+	// Idempotent: a second startup must not fail.
+	if err := ensureLocalBaseDir(dir); err != nil {
+		t.Fatalf("second call: %v", err)
+	}
+
+	// Empty config value is rejected instead of silently using the cwd.
+	if err := ensureLocalBaseDir(""); err == nil {
+		t.Fatal("empty dir must be rejected")
+	}
+
+	// A regular file occupying the path is reported, not ignored.
+	blocked := filepath.Join(root, "occupied")
+	if err := os.WriteFile(blocked, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := ensureLocalBaseDir(blocked); err == nil {
+		t.Fatal("path occupied by a regular file must fail")
 	}
 }
 

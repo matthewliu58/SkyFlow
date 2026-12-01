@@ -5,6 +5,7 @@ import (
 	"client-plugin/config"
 	"client-plugin/util"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -71,6 +72,17 @@ func registerRoutes(router *gin.Engine, logger *slog.Logger) {
 	router.POST("/api/v1/chunk/merge", api.ChunkMergeHandler(logger))
 }
 
+// ensureLocalBaseDir makes sure the configured local staging directory
+// exists (creating it, including parents, when missing). An empty setting is
+// rejected: callers join file paths onto it and would otherwise write into the
+// process working directory.
+func ensureLocalBaseDir(dir string) error {
+	if dir == "" {
+		return errors.New("local_base_dir is empty in config.yaml")
+	}
+	return os.MkdirAll(dir, 0755)
+}
+
 func main() {
 
 	//logging
@@ -99,6 +111,16 @@ func main() {
 	}
 	api.LocalBaseDir = config.Current.LocalBaseDir
 	logger.Info("config data", slog.String("pre", logPrefix), slog.Any("data", config.Current))
+
+	// The local staging directory receives downloaded chunks (cloud -> local /
+	// remote-disk transfers). Ensure it exists at startup so a missing or
+	// unwritable directory fails here with a clear message instead of
+	// mid-transfer.
+	if err = ensureLocalBaseDir(api.LocalBaseDir); err != nil {
+		logger.Error("local_base_dir not usable", slog.String("pre", logPrefix),
+			slog.String("dir", api.LocalBaseDir), slog.Any("err", err))
+		return
+	}
 
 	//gin
 	router := gin.New()
