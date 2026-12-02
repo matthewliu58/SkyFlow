@@ -362,7 +362,8 @@ Rules that bite:
 - **No scheme inside `hops`** — elements are `host:port` only.
 - **The last hop's port is dial-only.** data-proxy builds
   `https://<lastHopHost><path>`, so for cloud storage it must be `443`.
-- `&rate=<Mbps>` is optional and currently inert (the master switch is off).
+- `&rate=<Mbps>` is optional and currently inert (the master switch is off); once
+  it is enabled, verify it with [Case 5](#case-5-rate-limiting).
 
 ### 2.2 Preconditions
 
@@ -687,14 +688,91 @@ object names sanitized:
 
 ---
 
+## Case 5: Rate limiting
+
+Covers `?rate=<Mbps>` on the proxy path: the token bucket built in
+`NewWorkerPool` and the throughput it actually produces. Sizing rules (why
+1 GiB at `rate=10` times out, why a huge rate leaves a small file unthrottled)
+are in [README.md](README.md#rate-limiting); this case is the check list.
+
+### 5.1 Preconditions
+
+```bash
+# The switch must be on AND the binary rebuilt: with it off, ?rate= is inert and
+# the log output is identical to an unthrottled run.
+grep -n '^var RateLimitEnabled' upload/upload.go   # expect: = true
+```
+
+Throttling exists **only** on the proxy path. The direct branch (`workerNum <= 0`)
+has no per-path `rate` and always runs with a nil limiter, so a direct upload can
+never be throttled — that is by design, not a failure.
+
+### 5.2 Trigger
+
+Payload is identical to [2.3](#23-payload) (`payload-proxy.json`). Run the pair
+back to back so the network conditions match, changing only `rate`:
+
+```bash
+time curl -sS -X POST \
+  'http://127.0.0.1:8080/api/v1/proxy/upload?hops=<HOP0>:8095,<DEST>:443&rate=0' \
+  -H 'Content-Type: application/json' --data-binary @payload-proxy.json
+
+time curl -sS -X POST \
+  'http://127.0.0.1:8080/api/v1/proxy/upload?hops=<HOP0>:8095,<DEST>:443&rate=50' \
+  -H 'Content-Type: application/json' --data-binary @payload-proxy.json
+```
+
+Use 128 MiB (`rate=50` → ≈20 s) or 256 MiB (`rate=50` → ≈41 s). Both finish well
+inside `UploadTimeout = 5min`.
+
+### 5.3 Verification
+
+The evidence is in `log/app.log`; the query below is the whole chain in order:
+
+```bash
+grep -E 'rate limiter created|rate limiter skipped|rate limiting not applicable|\
+Worker for redirect init|rate limiter applied to reader|avgMbps|Timeout exit' log/app.log
+```
+
+```text
+rate limiter created for path   pathIndex=0 rateMbps=50 bytesPerSec=6553600 burstBytes=6553600
+Worker for redirect init        worker=0 throttled=true rateMbps=50 burstBytes=6553600
+rate limiter applied to reader  throttled=true objectName=...
+Function finished               elapsed=20.9s bytes=134217728 avgMbps=51.4
+```
+
+| Observation | Verdict |
+|---|---|
+| `avgMbps ≈ rate` (±15%) | Pass — throttling is active |
+| `avgMbps ≈ rate × MaxConcurrency` | Fail — shared bucket regressed to per-worker buckets |
+| `chunkMbps ≈ rate / N`, total `avgMbps ≈ rate` | Pass — N workers share one bucket |
+| no `rate limiter created`, `throttled=false` | Switch off or binary not rebuilt |
+| `no routing path: direct mode, rate limiting not applicable` | Direct path; not applicable |
+| `Timeout exit` with `avgMbps` pinned to `rate` | Timeout caused by the limiter, not the link |
+
+Decisive cross-check: three rates must land in an inverse ratio
+(`25/50/100` → `4:2:1` ≈ `41/20/10 s`). Only `rate` changed, so only the limiter
+can have set the pace. On the client, `sar -n DEV 2 30` must plateau at `rate/8`
+MB/s after the first second of burst.
+
+### 5.4 Failure modes
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| nothing changes vs `rate=0` | `RateLimitEnabled` still `false`, or not rebuilt | flip it and `go build` |
+| 64 MiB file never slows down | `rate=1000` → 125 MB burst covers the whole file | lower `rate` |
+| `ErrUploadTimeout` after 5 min | `rate` too low for the file size | lower the file size or raise `rate` |
+| `avgMbps ≈ rate × 10` | one bucket per worker | check `TestWorkerPoolSharedLimiterPerPath` |
+| direct upload unaffected | direct path has no `rate` at all | use the proxy path |
+
+---
+
 ## Planned cases
 
 To be filled in as the pipeline is validated, in this order:
 
 - **Case 4**: multi-VM fan-out via `/api/v1/proxy/largefile/upload`
   (`{"vms":[{ip,weight}], "upload":{...}}`)
-- **Case 5**: rate limiting once `upload.RateLimitEnabled` is flipped to `true`
-  (`?rate=<Mbps>`, measure effective throughput)
 - **Case 6**: failure recovery: kill a data-proxy mid-transfer, verify parts are
   re-sent and the final object is still byte-identical
 - **Case 7**: reverse direction, bucket -> local disk, validated with `sha256sum`

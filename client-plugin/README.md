@@ -38,7 +38,79 @@ source storage ──ranged download (HTTP body stream)──> io.ReadCloser ─
 
 ### Rate limiting
 
-Master switch: `var RateLimitEnabled = false` in `upload/upload.go` (**currently OFF by default** while the pipeline is being validated). Every backend (including direct mode) is already wired to a limiter; flip it to `true` to enable throttling globally: workers on the same path share one token bucket, and `Rate <= 0` stays unthrottled.
+Master switch: `var RateLimitEnabled = false` in `upload/upload.go` (**currently OFF
+default** while the pipeline is being validated). Flip it to `true` and rebuild to
+enable throttling.
+
+- The token bucket is built inside `NewWorkerPool` from the per-path `rate` (Mbps)
+in `RoutingInfo`; `Rate <= 0` stays unthrottled.
+- Workers assigned to the same path share **one** bucket, so a path is capped at
+`rate` in total, not `MaxConcurrency × rate`.
+- Limiting exists only on the **proxy** path. The direct branch has no per-path
+`rate` at all (`workerNum <= 0`) and always runs with a nil limiter, so
+`/api/v1/client/...` is never throttled.
+
+#### Verifying that throttling actually works
+
+Prerequisite: `RateLimitEnabled = true` **and a rebuilt binary**. With the switch
+off, `?rate=` is silently inert — nothing in the log will change.
+
+1. Pick a file and a rate that finish well inside `UploadTimeout` (5 min), with a
+burst much smaller than the file. Burst is one second of budget and starts out
+full:
+
+   | File | `rate` (Mbps) | Burst | Expected wall clock |
+   |---|---|---|---|
+   | 128 MiB | 50 | 6.25 MB | ≈20 s |
+   | 128 MiB | 100 | 12.5 MB | ≈10 s |
+   | 256 MiB | 50 | 6.25 MB | ≈41 s |
+
+   Two traps: 1 GiB at `rate=10` needs ≈860 s and dies on the upload timeout; and
+   `rate=1000` yields a 125 MB burst, so a 64 MiB file is never throttled at all.
+
+2. Run the same payload twice, changing **only** `rate` (path and destination must
+be identical):
+
+   ```bash
+   # control: unthrottled
+   time curl -sS -X POST \
+     'http://127.0.0.1:8080/api/v1/proxy/upload?hops=<HOP0>:8095,<DEST>:443&rate=0' \
+     -H 'Content-Type: application/json' --data-binary @payload-proxy.json
+
+   # experiment: 50 Mbps
+   time curl -sS -X POST \
+     'http://127.0.0.1:8080/api/v1/proxy/upload?hops=<HOP0>:8095,<DEST>:443&rate=50' \
+     -H 'Content-Type: application/json' --data-binary @payload-proxy.json
+   ```
+
+3. Read the evidence out of `log/app.log`:
+
+   ```text
+   rate limiter created for path   pathIndex=0 rateMbps=50 bytesPerSec=6553600 burstBytes=6553600
+   Worker for redirect init        worker=0 throttled=true rateMbps=50 burstBytes=6553600
+   rate limiter applied to reader  throttled=true objectName=...
+   UploadFile success, _Time       elapsed=20.6s bytes=67108864 chunkMbps=26.1
+   Function finished               elapsed=20.9s bytes=134217728 avgMbps=51.4
+   ```
+
+   | What you see | Conclusion |
+   |---|---|
+   | `avgMbps ≈ rate` (±15%) | Throttling is active |
+   | `avgMbps ≈ rate × MaxConcurrency` | Shared bucket regressed to per-worker buckets |
+   | `chunkMbps ≈ rate / N` but overall `avgMbps ≈ rate` | Normal: N workers share one bucket |
+   | no `rate limiter created` and `throttled=false` | Switch is off, or the binary was not rebuilt |
+   | `no routing path: direct mode, rate limiting not applicable` | Direct path — throttling does not exist there |
+
+4. Cross-check against wall clock and the NIC. `sar -n DEV 2 30` on the client
+should plateau at `rate/8` MB/s once the first second of burst is spent, and
+three rates must land in an inverse ratio (25/50/100 → 4:2:1 ≈ 41/20/10 s). That
+inverse ratio is the decisive proof: nothing but `rate` changed, so nothing but
+the limiter set the pace.
+
+Note: `avgMbps` spans split + transfer + compose. With `s3_compose_mode: multipart`
+compose is nearly free; in `client` mode a large merge inflates the duration and
+`chunkMbps` becomes the honest number. Full case with failure modes:
+[TESTING.md](TESTING.md) Case 5.
 
 ## HTTP API
 
