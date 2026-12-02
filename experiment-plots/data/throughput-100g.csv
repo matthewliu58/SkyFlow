@@ -1,0 +1,121 @@
+link,src_pair,scheme,run,value
+asia-us west,GCS→GCS,Skyplane,1,3.100
+asia-us west,GCS→GCS,Skyplane,2,3.166
+asia-us west,GCS→GCS,Skyplane,3,3.040
+asia-us west,GCS→GCS,Skyplane,4,2.904
+asia-us west,GCS→GCS,Skyplane,5,3.000
+asia-us west,GCS→GCS,Rclone,1,1.223
+asia-us west,GCS→GCS,Rclone,2,1.538
+asia-us west,GCS→GCS,Rclone,3,1.922
+asia-us west,GCS→GCS,Rclone,4,1.372
+asia-us west,GCS→GCS,Rclone,5,1.334
+asia-us west,GCS→GCS,GST,1,2.891
+asia-us west,GCS→GCS,GST,2,2.839
+asia-us west,GCS→GCS,GST,3,2.741
+asia-us west,GCS→GCS,GST,4,2.337
+asia-us west,GCS→GCS,GST,5,2.689
+asia-us west,GCS→GCS,SkyFlow,1,3.970
+asia-us west,GCS→GCS,SkyFlow,2,3.766
+asia-us west,GCS→GCS,SkyFlow,3,3.854
+asia-us west,GCS→GCS,SkyFlow,4,3.710
+asia-us west,GCS→GCS,SkyFlow,5,3.771
+asia-us west,GCS→Vultr,Skyplane,1,1.929
+asia-us west,GCS→Vultr,Skyplane,2,2.427
+asia-us west,GCS→Vultr,Skyplane,3,2.107
+asia-us west,GCS→Vultr,Skyplane,4,2.584
+asia-us west,GCS→Vultr,Skyplane,5,2.549
+asia-us west,GCS→Vultr,Rclone,1,1.131
+asia-us west,GCS→Vultr,Rclone,2,0.269
+asia-us west,GCS→Vultr,Rclone,3,1.001
+asia-us west,GCS→Vultr,Rclone,4,1.182
+asia-us west,GCS→Vultr,Rclone,5,1.242
+asia-us west,GCS→Vultr,GST,1,1.361
+asia-us west,GCS→Vultr,GST,2,1.835
+asia-us west,GCS→Vultr,GST,3,1.610
+asia-us west,GCS→Vultr,GST,4,1.686
+asia-us west,GCS→Vultr,GST,5,2.527
+asia-us west,GCS→Vultr,SkyFlow,1,3.243
+asia-us west,GCS→Vultr,SkyFlow,2,3.374
+asia-us west,GCS→Vultr,SkyFlow,3,3.530
+asia-us west,GCS→Vultr,SkyFlow,4,3.281
+asia-us west,GCS→Vultr,SkyFlow,5,3.361
+asia-europe,GCS→GCS,Skyplane,1,2.902
+asia-europe,GCS→GCS,Skyplane,2,2.893
+asia-europe,GCS→GCS,Skyplane,3,2.635
+asia-europe,GCS→GCS,Skyplane,4,2.895
+asia-europe,GCS→GCS,Skyplane,5,3.152
+asia-europe,GCS→GCS,Rclone,1,0.977
+asia-europe,GCS→GCS,Rclone,2,1.651
+asia-europe,GCS→GCS,Rclone,3,1.443
+asia-europe,GCS→GCS,Rclone,4,1.230
+asia-europe,GCS→GCS,Rclone,5,1.970
+asia-europe,GCS→GCS,GST,1,2.592
+asia-europe,GCS→GCS,GST,2,1.944
+asia-europe,GCS→GCS,GST,3,2.365
+asia-europe,GCS→GCS,GST,4,2.530
+asia-europe,GCS→GCS,GST,5,2.278
+asia-europe,GCS→GCS,SkyFlow,1,3.682
+asia-europe,GCS→GCS,SkyFlow,2,3.592
+asia-europe,GCS→GCS,SkyFlow,3,3.680
+asia-europe,GCS→GCS,SkyFlow,4,3.773
+asia-europe,GCS→GCS,SkyFlow,5,3.519
+asia-europe,GCS→Vultr,Skyplane,1,2.347
+asia-europe,GCS→Vultr,Skyplane,2,2.127
+asia-europe,GCS→Vultr,Skyplane,3,2.322
+asia-europe,GCS→Vultr,Skyplane,4,1.888
+asia-europe,GCS→Vultr,Skyplane,5,2.089
+asia-europe,GCS→Vultr,Rclone,1,1.031
+asia-europe,GCS→Vultr,Rclone,2,1.415
+asia-europe,GCS→Vultr,Rclone,3,1.501
+asia-europe,GCS→Vultr,Rclone,4,0.637
+asia-europe,GCS→Vultr,Rclone,5,0.822
+asia-europe,GCS→Vultr,GST,1,2.192
+asia-europe,GCS→Vultr,GST,2,1.083
+asia-europe,GCS→Vultr,GST,3,1.725
+asia-europe,GCS→Vultr,GST,4,1.879
+asia-europe,GCS→Vultr,GST,5,2.448
+asia-europe,GCS→Vultr,SkyFlow,1,3.303
+asia-europe,GCS→Vultr,SkyFlow,2,3.151
+asia-europe,GCS→Vultr,SkyFlow,3,3.145
+asia-europe,GCS→Vultr,SkyFlow,4,3.162
+asia-europe,GCS→Vultr,SkyFlow,5,3.429
+europe-us west,GCS→GCS,Skyplane,1,2.589
+europe-us west,GCS→GCS,Skyplane,2,2.621
+europe-us west,GCS→GCS,Skyplane,3,2.792
+europe-us west,GCS→GCS,Skyplane,4,2.669
+europe-us west,GCS→GCS,Skyplane,5,2.649
+europe-us west,GCS→GCS,Rclone,1,0.987
+europe-us west,GCS→GCS,Rclone,2,1.307
+europe-us west,GCS→GCS,Rclone,3,1.181
+europe-us west,GCS→GCS,Rclone,4,1.648
+europe-us west,GCS→GCS,Rclone,5,1.499
+europe-us west,GCS→GCS,GST,1,2.211
+europe-us west,GCS→GCS,GST,2,2.461
+europe-us west,GCS→GCS,GST,3,2.098
+europe-us west,GCS→GCS,GST,4,2.599
+europe-us west,GCS→GCS,GST,5,2.218
+europe-us west,GCS→GCS,SkyFlow,1,3.532
+europe-us west,GCS→GCS,SkyFlow,2,3.269
+europe-us west,GCS→GCS,SkyFlow,3,3.499
+europe-us west,GCS→GCS,SkyFlow,4,3.214
+europe-us west,GCS→GCS,SkyFlow,5,3.165
+europe-us west,GCS→Vultr,Skyplane,1,2.043
+europe-us west,GCS→Vultr,Skyplane,2,1.835
+europe-us west,GCS→Vultr,Skyplane,3,2.207
+europe-us west,GCS→Vultr,Skyplane,4,2.936
+europe-us west,GCS→Vultr,Skyplane,5,1.859
+europe-us west,GCS→Vultr,Rclone,1,0.770
+europe-us west,GCS→Vultr,Rclone,2,1.102
+europe-us west,GCS→Vultr,Rclone,3,1.217
+europe-us west,GCS→Vultr,Rclone,4,0.949
+europe-us west,GCS→Vultr,Rclone,5,0.938
+europe-us west,GCS→Vultr,GST,1,2.137
+europe-us west,GCS→Vultr,GST,2,2.050
+europe-us west,GCS→Vultr,GST,3,1.304
+europe-us west,GCS→Vultr,GST,4,1.762
+europe-us west,GCS→Vultr,GST,5,1.817
+europe-us west,GCS→Vultr,SkyFlow,1,2.850
+europe-us west,GCS→Vultr,SkyFlow,2,3.099
+europe-us west,GCS→Vultr,SkyFlow,3,2.887
+europe-us west,GCS→Vultr,SkyFlow,4,3.235
+europe-us west,GCS→Vultr,SkyFlow,5,3.087
