@@ -218,6 +218,16 @@ func CollectExpiredChunks(
 // backend code needs to change.
 var RateLimitEnabled = false
 
+// throughputMbps converts a byte count and an elapsed duration into Mbit/s.
+// Observability only: it reports what actually went over the wire, so a
+// throttled run can be compared against the configured per-path Rate.
+func throughputMbps(n int64, d time.Duration) float64 {
+	if n <= 0 || d <= 0 {
+		return 0
+	}
+	return float64(n) * 8 / d.Seconds() / 1024 / 1024
+}
+
 // NewWorkerPool context propagation + new cancel logic
 func NewWorkerPool(
 	fileOps base.FileOperateInterfaces,
@@ -241,9 +251,17 @@ func NewWorkerPool(
 	// Extract common worker execution function, eliminate duplicate code
 	runWorker := func(workerID int, hops string, limiter *rate.Limiter, workerType string) {
 		// Never log the limiter struct itself: fmt reflects over its internals
-		// non-atomically and races with WaitN's atomic token updates.
-		logger.Info(fmt.Sprintf("Worker for %s init", workerType), slog.String("pre", logPrefix), "worker", workerID,
-			slog.String("hops", hops), slog.Bool("throttled", limiter != nil))
+		// non-atomically and races with WaitN's atomic token updates. Limit() and
+		// Burst() only read immutable fields, so they are safe to log.
+		workerAttrs := []any{
+			slog.String("pre", logPrefix), "worker", workerID,
+			slog.String("hops", hops), slog.Bool("throttled", limiter != nil),
+		}
+		if limiter != nil {
+			workerAttrs = append(workerAttrs,
+				slog.Float64("rateMbps", float64(limiter.Limit())*8/1024/1024), "burstBytes", limiter.Burst())
+		}
+		logger.Info(fmt.Sprintf("Worker for %s init", workerType), workerAttrs...)
 
 		for {
 			select {
@@ -277,7 +295,11 @@ func NewWorkerPool(
 
 	workerNum := len(routingInfo.Routing)
 	if workerNum <= 0 {
-		// Direct branch: hops is empty, limiter is nil
+		// Direct branch: hops is empty, limiter is nil. No routing path means no
+		// per-path Rate, so rate limiting cannot apply here at all — say so out
+		// loud instead of letting an empty throttled=true search look like a bug.
+		logger.Info("no routing path: direct mode, rate limiting not applicable",
+			slog.String("pre", logPrefix), slog.Bool("rateLimitSwitch", RateLimitEnabled))
 		for i := 0; i < MaxConcurrency; i++ {
 			go runWorker(i, "", nil, "direct")
 		}
@@ -301,6 +323,14 @@ func NewWorkerPool(
 					// rather than building a zero-rate limiter that fails every read.
 					if bytesPerSec > 0 {
 						limiter = rate.NewLimiter(rate.Limit(bytesPerSec), int(bytesPerSec))
+						// One line per (upload, path): the numbers a tester needs to
+						// predict wall-clock time without measuring anything.
+						logger.Info("rate limiter created for path", slog.String("pre", logPrefix),
+							"pathIndex", index, "rateMbps", pathInfo.Rate,
+							"bytesPerSec", bytesPerSec, "burstBytes", int(bytesPerSec))
+					} else {
+						logger.Info("rate limiter skipped: non-positive rate, path stays unthrottled",
+							slog.String("pre", logPrefix), "pathIndex", index, "rateMbps", pathInfo.Rate)
 					}
 					pathLimiters[index] = limiter
 				}
@@ -494,6 +524,7 @@ func RunChunkedUpload(
 	logger *slog.Logger) error {
 
 	logger.Info("RunChunkedUpload", slog.String("pre", logPrefix), slog.Any("us", us))
+	start := time.Now()
 
 	// Core fix 1: create cancelable context with global timeout (manage all goroutines)
 	ctx, cancel := context.WithTimeout(context.Background(), UploadTimeout)
@@ -564,19 +595,30 @@ func RunChunkedUpload(
 				slog.String("newFileName", newFileName), slog.Any("err", err))
 			return fmt.Errorf("upload %s failed: %w", newFileName, err)
 		}
-		logger.Info("Function finished", slog.String("pre", logPrefix), slog.String("newFileName", newFileName))
+		elapsed := time.Since(start)
+		logger.Info("Function finished", slog.String("pre", logPrefix), slog.String("newFileName", newFileName),
+			slog.Duration("elapsed", elapsed), slog.Int64("bytes", fileSize),
+			slog.Float64("avgMbps", throughputMbps(fileSize, elapsed)))
 	case <-ctx.Done():
 		// Timeout/cancel triggered
 		err = ctx.Err()
 		if errors.Is(err, context.DeadlineExceeded) {
-			logger.Warn("Timeout exit", slog.String("pre", logPrefix), slog.String("newFileName", newFileName))
+			// Log the realised throughput: a timeout caused by aggressive
+			// throttling shows up as avgMbps pinned to the configured rate.
+			elapsed := time.Since(start)
+			logger.Warn("Timeout exit", slog.String("pre", logPrefix), slog.String("newFileName", newFileName),
+				slog.Duration("elapsed", elapsed), slog.Int64("bytes", fileSize),
+				slog.Float64("avgMbps", throughputMbps(fileSize, elapsed)))
 			return fmt.Errorf("%w: %s", ErrUploadTimeout, newFileName)
 		}
 		logger.Info("Upload canceled", slog.String("pre", logPrefix), slog.Any("err", err))
 		return fmt.Errorf("upload canceled: %w", err)
 	}
 
-	logger.Info("RunChunkedUpload finished", slog.String("pre", logPrefix), slog.String("newFileName", newFileName))
+	elapsed := time.Since(start)
+	logger.Info("RunChunkedUpload finished", slog.String("pre", logPrefix), slog.String("newFileName", newFileName),
+		slog.Duration("elapsed", elapsed), slog.Int64("bytes", fileSize),
+		slog.Float64("avgMbps", throughputMbps(fileSize, elapsed)))
 	return nil
 }
 

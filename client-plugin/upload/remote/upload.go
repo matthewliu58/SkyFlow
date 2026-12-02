@@ -110,7 +110,8 @@ func (u *Upload) UploadFile(
 
 	// ---------------------- 3. Rate limit wrap Reader ----------------------
 	rateLimitedBody := ratelimit.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
-	logger.Info("rate limiter applied to reader", slog.String("pre", logPrefix))
+	logger.Info("rate limiter applied to reader", slog.String("pre", logPrefix),
+		slog.Bool("throttled", rateLimiter != nil), slog.String("objectName", objectName))
 
 	// ---------------------- 4. Parse hops and construct URL ----------------------
 	hopList := strings.Split(hops, ",")

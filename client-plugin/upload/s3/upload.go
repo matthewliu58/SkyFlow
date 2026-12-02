@@ -98,6 +98,8 @@ func (u *Upload) UploadFile(
 	}
 
 	rateLimitedBody := ratelimit.NewRateLimitedReader(ctx, proxyReader, rateLimiter)
+	logger.Info("rate limiter applied to reader", slog.String("pre", logPrefix),
+		slog.Bool("throttled", rateLimiter != nil), slog.String("objectName", objectName))
 
 	hopList := strings.Split(hops, ",")
 	firstHop := hopList[0]

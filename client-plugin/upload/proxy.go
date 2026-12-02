@@ -89,14 +89,23 @@ func ProxyUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops string
 	}
 
 	logger.Info("Download success, _Time", slog.String("pre", logPrefix), slog.String("objectName", task.ObjectName))
+	// Time the transfer leg on its own: chunkMbps must reflect the throttled body,
+	// not the reader setup above. With one shared bucket per path, N concurrent
+	// workers each report roughly rate/N here — the average across chunks, or
+	// avgMbps on the final summary line, is the number that must match the Rate.
+	uploadStart := time.Now()
 	err = fileOps.UploadFile.UploadFile(ctx, task.ObjectName, length, hops, rateLimiter, reader, inMemory, logPrefix, logger)
 	if err != nil {
 		logger.Error("UploadFile failed, _Time", slog.String("pre", logPrefix),
-			slog.String("objectName", task.ObjectName), slog.Any("err", err))
+			slog.String("objectName", task.ObjectName), slog.Any("err", err),
+			slog.Duration("elapsed", time.Since(uploadStart)), slog.Int64("bytes", length))
 		finalErr = err
 		return finalErr
 	}
-	logger.Info("UploadFile success, _Time", slog.String("pre", logPrefix), slog.String("objectName", task.ObjectName))
+	uploadElapsed := time.Since(uploadStart)
+	logger.Info("UploadFile success, _Time", slog.String("pre", logPrefix), slog.String("objectName", task.ObjectName),
+		slog.Duration("elapsed", uploadElapsed), slog.Int64("bytes", length),
+		slog.Float64("chunkMbps", throughputMbps(length, uploadElapsed)))
 
 	// Final check before new status
 	select {
@@ -112,7 +121,9 @@ func ProxyUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops string
 		c.LastSend = startTime
 		c.Acked = int(ChunkStatusCompleted)
 	})
-	logger.Info("Chunk transfer success", slog.String("pre", logPrefix), slog.String("index", task.Index))
+	logger.Info("Chunk transfer success", slog.String("pre", logPrefix), slog.String("index", task.Index),
+		slog.Duration("elapsed", time.Since(startTime)), slog.Int64("bytes", length),
+		slog.Float64("chunkMbps", throughputMbps(length, uploadElapsed)))
 	logger.Info("UploadProxyUpload success", slog.String("pre", logPrefix), slog.String("index", task.Index))
 	return nil
 }
