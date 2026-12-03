@@ -40,10 +40,10 @@ from matplotlib.patches import Patch
 
 # Edit these three lists to change what the figure covers. The data keys stay
 # short and lower-case; the axis label per link is what the reader sees.
-LINKS = ["asia-us west", "australia-us west", "europe-us west"]
+LINKS = ["asia-us west", "oceania-us west", "europe-us west"]
 LINK_LABELS = {
     "asia-us west": "Asia→US West",
-    "australia-us west": "Australia→US West",
+    "oceania-us west": "Oceania→US West",
     "europe-us west": "Europe→US West",
 }
 # GCS = Google Cloud Storage, the official abbreviation for the GCP object
@@ -87,8 +87,8 @@ GROUP_SPAN = GROUP_WIDTH + GROUP_GAP
 DEMO_10G = {
     ("asia-us west", "GCS→GCS"): {"Skyplane": (620, 45), "Rclone": (300, 62), "GST": (545, 76), "SkyFlow": (785, 20)},
     ("asia-us west", "Vultr→GCS"): {"Skyplane": (500, 64), "Rclone": (240, 76), "GST": (410, 92), "SkyFlow": (675, 35)},
-    ("australia-us west", "GCS→GCS"): {"Skyplane": (575, 40), "Rclone": (282, 55), "GST": (468, 66), "SkyFlow": (720, 24)},
-    ("australia-us west", "Vultr→GCS"): {"Skyplane": (455, 68), "Rclone": (220, 72), "GST": (385, 86), "SkyFlow": (640, 31)},
+    ("oceania-us west", "GCS→GCS"): {"Skyplane": (575, 40), "Rclone": (282, 55), "GST": (468, 66), "SkyFlow": (720, 24)},
+    ("oceania-us west", "Vultr→GCS"): {"Skyplane": (455, 68), "Rclone": (220, 72), "GST": (385, 86), "SkyFlow": (640, 31)},
     ("europe-us west", "GCS→GCS"): {"Skyplane": (540, 50), "Rclone": (262, 58), "GST": (442, 70), "SkyFlow": (695, 26)},
     ("europe-us west", "Vultr→GCS"): {"Skyplane": (430, 72), "Rclone": (205, 82), "GST": (360, 98), "SkyFlow": (612, 39)},
 }
@@ -96,8 +96,8 @@ DEMO_10G = {
 DEMO_100G = {
     ("asia-us west", "GCS→GCS"): {"Skyplane": (3.10, 0.22), "Rclone": (1.52, 0.30), "GST": (2.70, 0.39), "SkyFlow": (3.90, 0.10)},
     ("asia-us west", "Vultr→GCS"): {"Skyplane": (2.50, 0.31), "Rclone": (1.20, 0.37), "GST": (2.05, 0.45), "SkyFlow": (3.38, 0.17)},
-    ("australia-us west", "GCS→GCS"): {"Skyplane": (2.88, 0.20), "Rclone": (1.41, 0.28), "GST": (2.34, 0.33), "SkyFlow": (3.60, 0.12)},
-    ("australia-us west", "Vultr→GCS"): {"Skyplane": (2.28, 0.33), "Rclone": (1.10, 0.35), "GST": (1.92, 0.42), "SkyFlow": (3.20, 0.15)},
+    ("oceania-us west", "GCS→GCS"): {"Skyplane": (2.88, 0.20), "Rclone": (1.41, 0.28), "GST": (2.34, 0.33), "SkyFlow": (3.60, 0.12)},
+    ("oceania-us west", "Vultr→GCS"): {"Skyplane": (2.28, 0.33), "Rclone": (1.10, 0.35), "GST": (1.92, 0.42), "SkyFlow": (3.20, 0.15)},
     ("europe-us west", "GCS→GCS"): {"Skyplane": (2.70, 0.26), "Rclone": (1.31, 0.29), "GST": (2.22, 0.36), "SkyFlow": (3.45, 0.14)},
     ("europe-us west", "Vultr→GCS"): {"Skyplane": (2.15, 0.35), "Rclone": (1.02, 0.40), "GST": (1.80, 0.48), "SkyFlow": (3.05, 0.19)},
 }
