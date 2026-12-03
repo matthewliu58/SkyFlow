@@ -12,7 +12,7 @@ experiment/
 ├── data/                   # long-format measurement CSVs
 │   ├── throughput-10g.csv  # synthetic template (replace with real runs)
 │   └── throughput-100g.csv
-├── output/                 # generated PNG + PDF (gitignored)
+├── output/                 # generated PNG + PDF (committed)
 └── requirements.txt
 ```
 
@@ -113,4 +113,5 @@ camera-ready submission.
   land. Delete them once real data is in place; the schema stays the same.
 - For a makespan figure, keep the schema and pass `--ylabel "Makespan (min)"`.
   The bars then read "lower is better", which belongs in the caption.
-- `output/` and `.venv/` are gitignored; the script and `data/` are tracked.
+- `.venv/` is gitignored; the script, `data/` and the rendered figures in
+  `output/` are tracked, so the current figure is visible from the repository.
