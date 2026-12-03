@@ -80,9 +80,10 @@ python3 -m venv .venv
 .venv/bin/python plot_throughput.py --write-demo data/throughput-100g.csv --demo-scale 100g
 
 # Two-panel figure: (a) 10G scenario, (b) 100G scenario, shared legend on the right.
+# The default --out already names the figure after its content:
+# output/throughput-comparison.{png,pdf}
 .venv/bin/python plot_throughput.py \
-  --data-10g data/throughput-10g.csv --data-100g data/throughput-100g.csv \
-  --out output/figure
+  --data-10g data/throughput-10g.csv --data-100g data/throughput-100g.csv
 
 # Single panel, when only one scenario is being shown.
 .venv/bin/python plot_throughput.py --data data/throughput-10g.csv \
@@ -97,6 +98,7 @@ camera-ready submission.
 
 | Flag | Default | Effect |
 |---|---|---|
+| `--out` | `output/throughput-comparison` | Output path without extension; the default names the file after its content |
 | `--data-10g` / `--data-100g` | empty | One CSV per panel; passing both draws the two-panel figure |
 | `--data` | empty | Single-panel mode: one CSV, no panel letter |
 | `--err` | `sd` | Whisker meaning: `sd`, `sem` (standard error) or `ci` (95% CI) |

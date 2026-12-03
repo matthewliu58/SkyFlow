@@ -242,7 +242,7 @@ def main() -> None:
     parser.add_argument("--data", type=Path, help="single-panel CSV: link,src_pair,scheme,run,value")
     parser.add_argument("--data-10g", type=Path, help="CSV for panel (a), 10G scenario")
     parser.add_argument("--data-100g", type=Path, help="CSV for panel (b), 100G scenario")
-    parser.add_argument("--out", default="output/figure", help="output path without extension")
+    parser.add_argument("--out", default="output/throughput-comparison", help="output path without extension; the default names the figure after its content")
     parser.add_argument("--err", choices=["sd", "sem", "ci"], default="sd", help="whisker meaning")
     parser.add_argument("--ylabel", default="Throughput (Mbps)", help="y label in single-panel mode")
     parser.add_argument("--ylabel-10g", default="Throughput (Mbps)", help="y label of panel (a)")
