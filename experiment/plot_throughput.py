@@ -3,8 +3,13 @@
 
 Layout, as specified for the paper figures:
 
-    Panel (a): 10 GB transfer, panel (b): 100 GB transfer. The prefix names the
-    amount of data moved, not a link bandwidth.
+    Panel (a): ~10 GB transfer, drawn as completion time in seconds. Panel (b):
+    ~100 GB transfer, drawn as throughput. The prefix names the amount of data
+    moved, not a link bandwidth; the tilde marks the order of magnitude.
+
+    The CSVs store a rate, so panel (a) turns it into a duration: one run's
+    completion time is the bytes moved (``--size-10g`` GB) divided by that run's
+    rate.
 
     X: 3 links (source region -> destination region) per panel. Inside one link
        group the four schemes sit side by side and every scheme is drawn twice:
@@ -114,6 +119,22 @@ def load_runs(path: Path) -> dict[tuple[str, str, str], list[float]]:
     return runs
 
 
+# Megabits in one gigabyte; panel (a) divides the bytes moved by each run's rate.
+MBIT_PER_GB = 8000.0
+
+
+def to_completion_time(
+    runs: dict[tuple[str, str, str], list[float]], size_gb: float
+) -> dict[tuple[str, str, str], list[float]]:
+    """Rewrite per-run Mbps as per-run durations: bytes moved / rate.
+
+    A run that pushed ``size_gb`` GB at ``v`` Mbps needed ``size_gb * 8000 / v``
+    seconds, so the bar height becomes a completion time.
+    """
+    bits = size_gb * MBIT_PER_GB
+    return {key: [bits / value for value in values] for key, values in runs.items()}
+
+
 def write_demo(path: Path, scale: str, n_runs: int, seed: int) -> None:
     table = DEMO_10G if scale == "10g" else DEMO_100G
     rng = np.random.default_rng(seed)
@@ -153,8 +174,11 @@ def error_value(values: list[float], mode: str) -> float:
     return 1.96 * sd / np.sqrt(n)  # 95% CI of the mean
 
 
-def draw_panel(ax, runs: dict[tuple[str, str, str], list[float]], ylabel: str, title: str, args: argparse.Namespace) -> None:
-    """Draw one panel: 3 link groups of 4 schemes x 2 storage pairs."""
+def draw_panel(ax, runs: dict[tuple[str, str, str], list[float]], ylabel: str, title: str, ylim: float | None, args: argparse.Namespace) -> int:
+    """Draw one panel: 3 link groups of 4 schemes x 2 storage pairs.
+
+    Returns how many runs sit above ``ylim`` and are therefore left undrawn.
+    """
     rng = np.random.default_rng(args.seed)
 
     peak = 0.0
@@ -193,7 +217,12 @@ def draw_panel(ax, runs: dict[tuple[str, str, str], list[float]], ylabel: str, t
 
     ax.set_xticks([])
     ax.set_xlim(-0.4, len(LINKS) * GROUP_SPAN - GROUP_GAP + 0.4)
-    ax.set_ylim(0, peak * 1.12 if peak else 1.0)
+    if ylim:
+        ax.set_ylim(0, ylim)
+        undrawn = sum(1 for values in runs.values() for value in values if value > ylim)
+    else:
+        ax.set_ylim(0, peak * 1.12 if peak else 1.0)
+        undrawn = 0
     ax.set_ylabel(ylabel, fontsize=12, fontweight="bold")
     if title:
         ax.set_title(title, fontsize=13, pad=10)
@@ -204,16 +233,20 @@ def draw_panel(ax, runs: dict[tuple[str, str, str], list[float]], ylabel: str, t
         ax.spines[side].set_visible(True)
         ax.spines[side].set_linewidth(0.9)
         ax.spines[side].set_color("black")
+    return undrawn
 
 
-def plot(panels: list[tuple[dict[tuple[str, str, str], list[float]], str, str]], args: argparse.Namespace) -> None:
+def plot(panels: list[tuple[dict[tuple[str, str, str], list[float]], str, str, float | None]], args: argparse.Namespace) -> None:
     """Lay out one or two panels side by side and share the legend on the right."""
     plt.rcParams["hatch.linewidth"] = 0.9
     # Wide and short, matching the reference figure page: two panels plus a
     # legend on the right land at roughly 4.1:1 after the tight bbox crop.
     fig, axes = plt.subplots(1, len(panels), figsize=(7.8 * len(panels), 3.95), squeeze=False)
-    for ax, (runs, ylabel, title) in zip(axes[0], panels):
-        draw_panel(ax, runs, ylabel, title, args)
+    undrawn = 0
+    for ax, (runs, ylabel, title, ylim) in zip(axes[0], panels):
+        undrawn += draw_panel(ax, runs, ylabel, title, ylim, args)
+    if undrawn:
+        print(f"note: {undrawn} run(s) sit above the y-axis cap and are not drawn")
 
     handles = [
         Patch(facecolor=SCHEME_COLORS[s], alpha=BAR_ALPHA, edgecolor="black", label=s)
@@ -241,13 +274,17 @@ def plot(panels: list[tuple[dict[tuple[str, str, str], list[float]], str, str]],
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data", type=Path, help="single-panel CSV: link,src_pair,scheme,run,value")
-    parser.add_argument("--data-10g", type=Path, help="CSV for panel (a), 10 GB transfer")
-    parser.add_argument("--data-100g", type=Path, help="CSV for panel (b), 100 GB transfer")
+    parser.add_argument("--data-10g", type=Path, help="CSV for panel (a), ~10 GB transfer")
+    parser.add_argument("--data-100g", type=Path, help="CSV for panel (b), ~100 GB transfer")
     parser.add_argument("--out", default="output/throughput-comparison", help="output path without extension; the default names the figure after its content")
     parser.add_argument("--err", choices=["sd", "sem", "ci"], default="sd", help="whisker meaning")
     parser.add_argument("--ylabel", default="Throughput (Mbps)", help="y label in single-panel mode")
-    parser.add_argument("--ylabel-10g", default="Throughput (Mbps)", help="y label of panel (a)")
-    parser.add_argument("--ylabel-100g", default="Sustained throughput (Gbps)", help="y label of panel (b)")
+    parser.add_argument("--ylabel-10g", default="Completion time (s)", help="y label of panel (a)")
+    parser.add_argument("--ylabel-100g", default="Throughput (Gbps)", help="y label of panel (b)")
+    parser.add_argument("--size-10g", type=float, default=10.0, help="GB moved in panel (a); completion time = size / rate")
+    parser.add_argument("--ylim", type=float, help="y-axis cap in single-panel mode; unset means auto")
+    parser.add_argument("--ylim-10g", type=float, help="y-axis cap of panel (a); unset means auto")
+    parser.add_argument("--ylim-100g", type=float, help="y-axis cap of panel (b); unset means auto")
     parser.add_argument("--title", default="", help="panel title in single-panel mode")
     parser.add_argument("--note", default="5", help="run count quoted in the caption hint")
     parser.add_argument("--seed", type=int, default=7, help="jitter seed; fixed so figures are reproducible")
@@ -264,21 +301,23 @@ def main() -> None:
     panels = []
     specs = []
     if args.data_10g:
-        specs.append((args.data_10g, args.ylabel_10g, "10 GB transfer"))
+        specs.append((args.data_10g, args.ylabel_10g, "~10 GB transfer", True, args.ylim_10g))
     if args.data_100g:
-        specs.append((args.data_100g, args.ylabel_100g, "100 GB transfer"))
+        specs.append((args.data_100g, args.ylabel_100g, "~100 GB transfer", False, args.ylim_100g))
 
     if specs:
-        for idx, (path, ylabel, label) in enumerate(specs):
+        for idx, (path, ylabel, title, as_time, ylim) in enumerate(specs):
             runs = load_runs(path)
             if not runs:
                 parser.error(f"no rows parsed from {path}")
-            panels.append((runs, ylabel, f"({chr(ord('a') + idx)}) {label}"))
+            if as_time:
+                runs = to_completion_time(runs, args.size_10g)
+            panels.append((runs, ylabel, f"({chr(ord('a') + idx)}) {title}", ylim))
     elif args.data:
         runs = load_runs(args.data)
         if not runs:
             parser.error(f"no rows parsed from {args.data}")
-        panels.append((runs, args.ylabel, args.title))
+        panels.append((runs, args.ylabel, args.title, args.ylim))
     else:
         parser.error("pass --data, --data-10g/--data-100g, or --write-demo")
 

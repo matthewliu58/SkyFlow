@@ -18,10 +18,12 @@ experiment/
 
 ## Visual encoding
 
-The figure has two panels, `(a) 10 GB transfer` and `(b) 100 GB transfer`. The
-prefix names the amount of data moved in the transfer, not a link bandwidth.
-Inside one panel each bar answers one cell of `3 links x 4 schemes x 2
-object-storage pairs`:
+The figure has two panels, `(a) ~10 GB transfer` and `(b) ~100 GB transfer`. The
+prefix names the amount of data moved in the transfer, not a link bandwidth, and
+the tilde marks the order of magnitude. Panel (a) reports completion time in
+seconds, panel (b) reports throughput; the panel titles stay short and the y axis
+carries the unit. Inside one panel each bar answers one cell of `3 links x 4
+schemes x 2 object-storage pairs`:
 one link is a group of eight bars, and every scheme appears twice — plain fill for
 `GCS→GCS`, diagonal hatching for `Vultr→GCS`. `GCS→GCS` is Google Cloud Storage to
 Google Cloud Storage on both ends; `Vultr→GCS` reads from Vultr Object Storage and
@@ -62,7 +64,11 @@ asia-us west,GCS→GCS,SkyFlow,2,791.003
 | `src_pair` | `GCS→GCS`, `Vultr→GCS` (must match `SRC_PAIRS`) |
 | `scheme` | `Skyplane`, `Rclone`, `GST`, `SkyFlow` |
 | `run` | 1..N, one row per repetition (N = 5 in the paper) |
-| `value` | The metric, in the unit named by `--ylabel` |
+| `value` | The rate column: Mbps in the 10 GB sheet, Gbps in the 100 GB sheet |
+
+Panel (a) does not draw `value` directly. A run that moved `--size-10g` GB at `v`
+Mbps needs `size * 8000 / v` seconds, so each rate is converted into that run's
+completion time before plotting.
 
 An empty combination is skipped rather than drawn as a zero-height bar, so a
 partially filled sheet still produces a truthful figure.
@@ -81,16 +87,17 @@ python3 -m venv .venv
 .venv/bin/python plot_throughput.py --write-demo data/throughput-10g.csv --demo-scale 10g
 .venv/bin/python plot_throughput.py --write-demo data/throughput-100g.csv --demo-scale 100g
 
-# Two-panel figure: (a) 10 GB transfer, (b) 100 GB transfer, shared legend on the right.
-# The default --out already names the figure after its content:
-# output/throughput-comparison.{png,pdf}
+# Two-panel figure: (a) ~10 GB completion time, (b) ~100 GB throughput.
+# The default --out already names the figure after its content. --ylim-10g caps
+# panel (a): one demo run needs 1642 s and would otherwise flatten every bar.
 .venv/bin/python plot_throughput.py \
-  --data-10g data/throughput-10g.csv --data-100g data/throughput-100g.csv
+  --data-10g data/throughput-10g.csv --data-100g data/throughput-100g.csv \
+  --ylim-10g 700
 
 # Single panel, when only one scenario is being shown.
 .venv/bin/python plot_throughput.py --data data/throughput-10g.csv \
   --out output/figure-a-10g --ylabel "Throughput (Mbps)" \
-  --title "10 GB transfer: throughput per link and cloud pair"
+  --title "~10 GB transfer: throughput per link and cloud pair"
 ```
 
 Every run writes `output/<name>.png` at 300 dpi and `output/<name>.pdf` for the
@@ -106,14 +113,17 @@ camera-ready submission.
 | `--err` | `sd` | Whisker meaning: `sd`, `sem` (standard error) or `ci` (95% CI) |
 | `--note` | `5` | Run count printed as a caption hint; keep it equal to the real N |
 | `--seed` | `7` | Jitter seed; fixed so the same CSV always yields the same figure |
-| `--ylabel-10g` / `--ylabel-100g` | Mbps / Gbps | Axis label only — the script never rescales `value` |
+| `--ylabel-10g` / `--ylabel-100g` | `Completion time (s)` / `Throughput (Gbps)` | Axis label only; no rescaling |
+| `--size-10g` | `10` | GB moved in panel (a); sets the divisor of the completion time |
+| `--ylim` / `--ylim-10g` / `--ylim-100g` | auto | Y-axis cap; runs above it are dropped and the script prints how many, so the caption can say so |
 | `--ylabel` / `--title` | — | Single-panel mode only |
 
 ## Notes
 
 - The synthetic CSVs exist only to lay the figure out before the real measurements
   land. Delete them once real data is in place; the schema stays the same.
-- For a makespan figure, keep the schema and pass `--ylabel "Makespan (min)"`.
-  The bars then read "lower is better", which belongs in the caption.
+- Completion time is inverted throughput, so one slow run stretches panel (a) much
+  harder than it would stretch a throughput plot; check the y axis after switching
+  from demo to real data.
 - `.venv/` is gitignored; the script, `data/` and the rendered figures in
   `output/` are tracked, so the current figure is visible from the repository.
