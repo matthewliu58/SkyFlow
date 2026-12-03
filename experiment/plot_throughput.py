@@ -1,21 +1,24 @@
 #!/usr/bin/env python3
-"""Grouped strip plot for the SkyFlow vs. baselines throughput experiment.
+"""Two-panel grouped strip plot for the SkyFlow vs. baselines throughput experiment.
+
+Layout, as specified for the paper figures:
+
+    Panel (a): 10G scenario, panel (b): 100G scenario.
+
+    X: 3 links (source region -> destination region) per panel. Inside one link
+       group the four schemes sit side by side and every scheme is drawn twice:
+           plain fill     GCS->GCS    (Google Cloud Storage to Google Cloud Storage)
+           diagonal hatch Vultr->GCS  (Vultr Object Storage to Google Cloud Storage)
+       One shared legend on the right names the schemes by colour and the
+       storage pairs by fill style.
 
 Every bar is the mean of N runs, but each individual run is also drawn on top as
 a jittered dot, so the run-to-run variance of an inter-cloud transfer stays
 visible instead of being hidden behind a single mean. A standard-deviation (or
-SEM / 95% CI) whisker sits on top of the bar and a short line marks the median.
+SEM / 95% CI) whisker sits on top of the bar.
 
-Layout, as specified for the paper figures:
-
-    X: 3 links (source region -> destination region, e.g. "asia-us west")
-       x 2 object-storage pairs, packed next to each other. Both read from GCS
-       (Google Cloud Storage); only the destination store changes:
-           GCS->GCS    plain colour
-           GCS->Vultr  diagonal hatching
-       x 4 schemes (Skyplane / Rclone / GST / SkyFlow, told apart by colour)
-
-The script is data-driven: point ``--data`` at a CSV produced by the harness.
+The script is data-driven: point ``--data-10g`` / ``--data-100g`` at CSVs
+produced by the harness, or ``--data`` for a single-panel figure.
 ``--write-demo`` emits a synthetic CSV with the same schema so the figure can be
 laid out before the real measurements exist.
 """
@@ -35,17 +38,25 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.patches import Patch
 
-# Edit these three lists to change what the figure covers. Link names are used
-# verbatim as the bottom row of labels, so keep them short and lower-case.
+# Edit these three lists to change what the figure covers. The data keys stay
+# short and lower-case; the axis label per link is what the reader sees.
 LINKS = ["asia-us west", "asia-europe", "europe-us west"]
+LINK_LABELS = {
+    "asia-us west": "Asia→US West",
+    "asia-europe": "Asia→Europe",
+    "europe-us west": "Europe→US West",
+}
 # GCS = Google Cloud Storage, the official abbreviation for the GCP object
 # store. Vultr Object Storage has no standard short form, so the vendor name is
 # kept rather than borrowing "S3", which is an AWS product name.
-SRC_PAIRS = ["GCS→GCS", "GCS→Vultr"]
+SRC_PAIRS = ["GCS→GCS", "Vultr→GCS"]
+# Legend label per storage pair; equals the data key unless the paper wording
+# differs from the CSV wording.
+SRC_PAIR_LABELS = {"GCS→GCS": "GCS→GCS", "Vultr→GCS": "Vultr→GCS"}
 SCHEMES = ["Skyplane", "Rclone", "GST", "SkyFlow"]
 
 # Plain fill vs. diagonal hatching is what tells the two storage pairs apart.
-SRC_PAIR_HATCH = {"GCS→GCS": None, "GCS→Vultr": "///"}
+SRC_PAIR_HATCH = {"GCS→GCS": None, "Vultr→GCS": "///"}
 
 SCHEME_COLORS = {
     "Skyplane": "#4C72B0",
@@ -54,36 +65,41 @@ SCHEME_COLORS = {
     "SkyFlow": "#C44E52",
 }
 
-# Geometry. Bars stay narrow with a clear gutter between them, otherwise the
-# dots inside merge into one blob and the bar looks like a single mean again.
-BAR_W = 0.56
-SCHEME_STEP = 0.80
-SCHEME_SPAN = len(SCHEMES) * SCHEME_STEP
-# The two cloud pairs sit close together: they answer the same link question,
-# so a wide gap would read as four unrelated groups.
-PAIR_GAP = 0.30
-PAIR_SPAN = SCHEME_SPAN + PAIR_GAP
-LINK_GAP = 1.00
-LINK_SPAN = len(SRC_PAIRS) * PAIR_SPAN + LINK_GAP
+# Bars are slightly translucent so the dots on top stay readable, but opaque
+# enough to keep the four scheme colours distinguishable at print size.
+BAR_ALPHA = 0.9
+
+# Geometry. One link group is 4 schemes x 2 storage pairs = 8 bars side by
+# side. The two bars of one scheme touch (small pair gap) while a wider scheme
+# gap separates the colour pairs, so a reader groups them correctly without
+# reading the legend. Bars stay narrow for the same reason: wide bars would
+# collapse back into "one mean per column" and the dots would merge into a blob.
+BAR_W = 0.60
+BAR_STEP = 0.66
+SCHEME_GAP = 0.30
+SCHEME_STEP = len(SRC_PAIRS) * BAR_STEP + SCHEME_GAP
+GROUP_WIDTH = (len(SCHEMES) - 1) * SCHEME_STEP + (len(SRC_PAIRS) - 1) * BAR_STEP + BAR_W
+GROUP_GAP = 1.60
+GROUP_SPAN = GROUP_WIDTH + GROUP_GAP
 
 # Synthetic data: (link, storage pair) -> scheme -> (mean, sd). Only used by
 # --write-demo; the spreads are deliberately uneven so the overlay is visible.
 DEMO_10G = {
     ("asia-us west", "GCS→GCS"): {"Skyplane": (620, 45), "Rclone": (300, 62), "GST": (545, 76), "SkyFlow": (785, 20)},
-    ("asia-us west", "GCS→Vultr"): {"Skyplane": (500, 64), "Rclone": (240, 76), "GST": (410, 92), "SkyFlow": (675, 35)},
+    ("asia-us west", "Vultr→GCS"): {"Skyplane": (500, 64), "Rclone": (240, 76), "GST": (410, 92), "SkyFlow": (675, 35)},
     ("asia-europe", "GCS→GCS"): {"Skyplane": (575, 40), "Rclone": (282, 55), "GST": (468, 66), "SkyFlow": (720, 24)},
-    ("asia-europe", "GCS→Vultr"): {"Skyplane": (455, 68), "Rclone": (220, 72), "GST": (385, 86), "SkyFlow": (640, 31)},
+    ("asia-europe", "Vultr→GCS"): {"Skyplane": (455, 68), "Rclone": (220, 72), "GST": (385, 86), "SkyFlow": (640, 31)},
     ("europe-us west", "GCS→GCS"): {"Skyplane": (540, 50), "Rclone": (262, 58), "GST": (442, 70), "SkyFlow": (695, 26)},
-    ("europe-us west", "GCS→Vultr"): {"Skyplane": (430, 72), "Rclone": (205, 82), "GST": (360, 98), "SkyFlow": (612, 39)},
+    ("europe-us west", "Vultr→GCS"): {"Skyplane": (430, 72), "Rclone": (205, 82), "GST": (360, 98), "SkyFlow": (612, 39)},
 }
 
 DEMO_100G = {
     ("asia-us west", "GCS→GCS"): {"Skyplane": (3.10, 0.22), "Rclone": (1.52, 0.30), "GST": (2.70, 0.39), "SkyFlow": (3.90, 0.10)},
-    ("asia-us west", "GCS→Vultr"): {"Skyplane": (2.50, 0.31), "Rclone": (1.20, 0.37), "GST": (2.05, 0.45), "SkyFlow": (3.38, 0.17)},
+    ("asia-us west", "Vultr→GCS"): {"Skyplane": (2.50, 0.31), "Rclone": (1.20, 0.37), "GST": (2.05, 0.45), "SkyFlow": (3.38, 0.17)},
     ("asia-europe", "GCS→GCS"): {"Skyplane": (2.88, 0.20), "Rclone": (1.41, 0.28), "GST": (2.34, 0.33), "SkyFlow": (3.60, 0.12)},
-    ("asia-europe", "GCS→Vultr"): {"Skyplane": (2.28, 0.33), "Rclone": (1.10, 0.35), "GST": (1.92, 0.42), "SkyFlow": (3.20, 0.15)},
+    ("asia-europe", "Vultr→GCS"): {"Skyplane": (2.28, 0.33), "Rclone": (1.10, 0.35), "GST": (1.92, 0.42), "SkyFlow": (3.20, 0.15)},
     ("europe-us west", "GCS→GCS"): {"Skyplane": (2.70, 0.26), "Rclone": (1.31, 0.29), "GST": (2.22, 0.36), "SkyFlow": (3.45, 0.14)},
-    ("europe-us west", "GCS→Vultr"): {"Skyplane": (2.15, 0.35), "Rclone": (1.02, 0.40), "GST": (1.80, 0.48), "SkyFlow": (3.05, 0.19)},
+    ("europe-us west", "Vultr→GCS"): {"Skyplane": (2.15, 0.35), "Rclone": (1.02, 0.40), "GST": (1.80, 0.48), "SkyFlow": (3.05, 0.19)},
 }
 
 
@@ -114,10 +130,14 @@ def write_demo(path: Path, scale: str, n_runs: int, seed: int) -> None:
     print(f"wrote demo data -> {path} ({len(LINKS) * len(SRC_PAIRS) * len(SCHEMES) * n_runs} rows)")
 
 
-def bar_center(link_idx: int, pair_idx: int, scheme_idx: int) -> float:
-    link_off = link_idx * LINK_SPAN
-    pair_off = link_off + pair_idx * PAIR_SPAN
-    return pair_off + scheme_idx * SCHEME_STEP + BAR_W / 2
+def bar_x(link_idx: int, scheme_idx: int, pair_idx: int) -> float:
+    """Centre of one bar inside its link group."""
+    return (
+        link_idx * GROUP_SPAN
+        + scheme_idx * SCHEME_STEP
+        + pair_idx * BAR_STEP
+        + BAR_W / 2
+    )
 
 
 def error_value(values: list[float], mode: str) -> float:
@@ -132,79 +152,81 @@ def error_value(values: list[float], mode: str) -> float:
     return 1.96 * sd / np.sqrt(n)  # 95% CI of the mean
 
 
-def plot(runs: dict[tuple[str, str, str], list[float]], args: argparse.Namespace) -> None:
-    plt.rcParams["hatch.linewidth"] = 0.9
-    fig, ax = plt.subplots(figsize=(11.0, 4.6))
+def draw_panel(ax, runs: dict[tuple[str, str, str], list[float]], ylabel: str, title: str, args: argparse.Namespace) -> None:
+    """Draw one scenario panel: 3 link groups of 4 schemes x 2 storage pairs."""
     rng = np.random.default_rng(args.seed)
 
     peak = 0.0
     for li, link in enumerate(LINKS):
-        for pi, pair in enumerate(SRC_PAIRS):
-            for k, scheme in enumerate(SCHEMES):
+        for k, scheme in enumerate(SCHEMES):
+            for pi, pair in enumerate(SRC_PAIRS):
                 values = runs.get((link, pair, scheme))
                 if not values:
                     continue
                 peak = max(peak, max(values))
-                x = bar_center(li, pi, k)
+                x = bar_x(li, k, pi)
                 mean = float(np.mean(values))
                 err = error_value(values, args.err)
 
                 ax.bar(
-                    x, mean, width=BAR_W, color=SCHEME_COLORS[scheme], alpha=0.66,
-                    edgecolor="black", linewidth=0.6,
+                    x, mean, width=BAR_W, color=SCHEME_COLORS[scheme],
+                    alpha=BAR_ALPHA, edgecolor="black", linewidth=0.7,
                     hatch=SRC_PAIR_HATCH[pair], zorder=2,
                 )
                 ax.errorbar(
                     x, mean, yerr=err, fmt="none", ecolor="#222222",
                     elinewidth=0.9, capsize=3.0, capthick=0.9, zorder=4,
                 )
-                # Median marker: mean alone hides a skewed tail.
-                median = float(np.median(values))
-                ax.hlines(
-                    median, x - BAR_W * 0.32, x + BAR_W * 0.32,
-                    color="white", lw=1.5, zorder=5,
-                )
                 jitter = rng.uniform(-BAR_W * 0.22, BAR_W * 0.22, len(values))
                 ax.scatter(
-                    np.full(len(values), x) + jitter, values, s=20,
+                    np.full(len(values), x) + jitter, values, s=24,
                     color="#111111", alpha=0.85, linewidths=0, zorder=6,
                 )
 
-    # Two-line x axis: cloud pair close to the axis, link name below.
-    transform = ax.get_xaxis_transform()
-    pair_span_visual = (len(SCHEMES) - 1) * SCHEME_STEP + BAR_W
-    for li, link in enumerate(LINKS):
-        for pi, pair in enumerate(SRC_PAIRS):
-            center = li * LINK_SPAN + pi * PAIR_SPAN + pair_span_visual / 2
-            ax.text(center, -0.055, pair, ha="center", va="top", fontsize=8.5,
-                    color="#333333", transform=transform)
-        link_center = li * LINK_SPAN + (PAIR_SPAN + pair_span_visual) / 2
-        ax.text(link_center, -0.150, link, ha="center", va="top", fontsize=10.5,
-                fontweight="bold", transform=transform)
+        # One bold link label centred under the whole 8-bar group.
+        ax.text(
+            li * GROUP_SPAN + GROUP_WIDTH / 2, -0.065,
+            LINK_LABELS.get(link, link), ha="center", va="top",
+            fontsize=11, fontweight="bold", transform=ax.get_xaxis_transform(),
+        )
 
     ax.set_xticks([])
-    ax.set_xlim(-0.6, len(LINKS) * LINK_SPAN - LINK_GAP + 0.6)
-    ax.set_ylim(0, peak * 1.22 if peak else 1.0)
-    ax.set_ylabel(args.ylabel, fontsize=10)
+    ax.set_xlim(-0.4, len(LINKS) * GROUP_SPAN - GROUP_GAP + 0.4)
+    ax.set_ylim(0, peak * 1.12 if peak else 1.0)
+    ax.set_ylabel(ylabel, fontsize=12, fontweight="bold")
+    if title:
+        ax.set_title(title, fontsize=13, pad=10)
     ax.yaxis.grid(True, ls=":", lw=0.6, color="#bbbbbb", zorder=1)
     ax.set_axisbelow(True)
-    for side in ("top", "right"):
-        ax.spines[side].set_visible(False)
+    # Full box: all four spines stay visible, matching the paper template.
+    for side in ("top", "right", "bottom", "left"):
+        ax.spines[side].set_visible(True)
+        ax.spines[side].set_linewidth(0.9)
+        ax.spines[side].set_color("black")
+
+
+def plot(panels: list[tuple[dict[tuple[str, str, str], list[float]], str, str]], args: argparse.Namespace) -> None:
+    """Lay out one or two panels side by side and share the legend on the right."""
+    plt.rcParams["hatch.linewidth"] = 0.9
+    # Wide and short, matching the reference figure page: two panels plus a
+    # legend on the right land at roughly 4.1:1 after the tight bbox crop.
+    fig, axes = plt.subplots(1, len(panels), figsize=(7.8 * len(panels), 3.95), squeeze=False)
+    for ax, (runs, ylabel, title) in zip(axes[0], panels):
+        draw_panel(ax, runs, ylabel, title, args)
 
     handles = [
-        Patch(facecolor=SCHEME_COLORS[s], alpha=0.66, edgecolor="black", label=s) for s in SCHEMES
+        Patch(facecolor=SCHEME_COLORS[s], alpha=BAR_ALPHA, edgecolor="black", label=s)
+        for s in SCHEMES
     ] + [
-        Patch(facecolor="#BBBBBB", edgecolor="black", hatch=SRC_PAIR_HATCH[p], label=p)
+        Patch(facecolor="white", edgecolor="black", hatch=SRC_PAIR_HATCH[p], label=SRC_PAIR_LABELS[p])
         for p in SRC_PAIRS
     ]
-    ax.legend(
-        handles=handles, loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=6,
-        frameon=False, fontsize=8.5, handlelength=1.2, columnspacing=1.1,
-        title=f"bar = mean · dots = individual runs (n={args.note}) · whisker = {args.err.upper()}",
-        title_fontsize=8.0,
+    fig.legend(
+        handles=handles, loc="center left", bbox_to_anchor=(0.885, 0.5),
+        frameon=True, edgecolor="black", fontsize=11.5, handlelength=1.7,
+        labelspacing=0.9,
     )
-    if args.title:
-        ax.set_title(args.title, fontsize=11, pad=36)
+    fig.subplots_adjust(left=0.055, right=0.855, bottom=0.165, top=0.895, wspace=0.16)
 
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -217,12 +239,16 @@ def plot(runs: dict[tuple[str, str, str], list[float]], args: argparse.Namespace
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--data", type=Path, help="long-format CSV: link,src_pair,scheme,run,value")
+    parser.add_argument("--data", type=Path, help="single-panel CSV: link,src_pair,scheme,run,value")
+    parser.add_argument("--data-10g", type=Path, help="CSV for panel (a), 10G scenario")
+    parser.add_argument("--data-100g", type=Path, help="CSV for panel (b), 100G scenario")
     parser.add_argument("--out", default="output/figure", help="output path without extension")
     parser.add_argument("--err", choices=["sd", "sem", "ci"], default="sd", help="whisker meaning")
-    parser.add_argument("--ylabel", default="Throughput (Mbps)")
-    parser.add_argument("--title", default="")
-    parser.add_argument("--note", default="5", help="run count shown in the legend")
+    parser.add_argument("--ylabel", default="Throughput (Mbps)", help="y label in single-panel mode")
+    parser.add_argument("--ylabel-10g", default="Throughput (Mbps)", help="y label of panel (a)")
+    parser.add_argument("--ylabel-100g", default="Sustained throughput (Gbps)", help="y label of panel (b)")
+    parser.add_argument("--title", default="", help="panel title in single-panel mode")
+    parser.add_argument("--note", default="5", help="run count quoted in the caption hint")
     parser.add_argument("--seed", type=int, default=7, help="jitter seed; fixed so figures are reproducible")
     parser.add_argument("--dpi", type=int, default=300)
     parser.add_argument("--write-demo", type=Path, help="emit a synthetic CSV instead of plotting")
@@ -234,12 +260,29 @@ def main() -> None:
         write_demo(args.write_demo, args.demo_scale, args.demo_runs, args.seed)
         return
 
-    if not args.data:
-        parser.error("--data is required unless --write-demo is used")
-    runs = load_runs(args.data)
-    if not runs:
-        parser.error(f"no rows parsed from {args.data}")
-    plot(runs, args)
+    panels = []
+    specs = []
+    if args.data_10g:
+        specs.append((args.data_10g, args.ylabel_10g, "10G scenario"))
+    if args.data_100g:
+        specs.append((args.data_100g, args.ylabel_100g, "100G scenario"))
+
+    if specs:
+        for idx, (path, ylabel, label) in enumerate(specs):
+            runs = load_runs(path)
+            if not runs:
+                parser.error(f"no rows parsed from {path}")
+            panels.append((runs, ylabel, f"({chr(ord('a') + idx)}) {label}"))
+    elif args.data:
+        runs = load_runs(args.data)
+        if not runs:
+            parser.error(f"no rows parsed from {args.data}")
+        panels.append((runs, args.ylabel, args.title))
+    else:
+        parser.error("pass --data, --data-10g/--data-100g, or --write-demo")
+
+    print(f"caption hint: bar = mean · dots = individual runs (n={args.note}) · whisker = {args.err.upper()}")
+    plot(panels, args)
 
 
 if __name__ == "__main__":
