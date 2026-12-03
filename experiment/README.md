@@ -18,8 +18,10 @@ experiment/
 
 ## Visual encoding
 
-The figure has two panels, `(a) 10G scenario` and `(b) 100G scenario`. Inside one
-panel each bar answers one cell of `3 links x 4 schemes x 2 object-storage pairs`:
+The figure has two panels, `(a) 10 GB transfer` and `(b) 100 GB transfer`. The
+prefix names the amount of data moved in the transfer, not a link bandwidth.
+Inside one panel each bar answers one cell of `3 links x 4 schemes x 2
+object-storage pairs`:
 one link is a group of eight bars, and every scheme appears twice — plain fill for
 `GCS→GCS`, diagonal hatching for `Vultr→GCS`. `GCS→GCS` is Google Cloud Storage to
 Google Cloud Storage on both ends; `Vultr→GCS` reads from Vultr Object Storage and
@@ -79,7 +81,7 @@ python3 -m venv .venv
 .venv/bin/python plot_throughput.py --write-demo data/throughput-10g.csv --demo-scale 10g
 .venv/bin/python plot_throughput.py --write-demo data/throughput-100g.csv --demo-scale 100g
 
-# Two-panel figure: (a) 10G scenario, (b) 100G scenario, shared legend on the right.
+# Two-panel figure: (a) 10 GB transfer, (b) 100 GB transfer, shared legend on the right.
 # The default --out already names the figure after its content:
 # output/throughput-comparison.{png,pdf}
 .venv/bin/python plot_throughput.py \
@@ -88,7 +90,7 @@ python3 -m venv .venv
 # Single panel, when only one scenario is being shown.
 .venv/bin/python plot_throughput.py --data data/throughput-10g.csv \
   --out output/figure-a-10g --ylabel "Throughput (Mbps)" \
-  --title "10G scenario: one-shot transfer throughput per link and cloud pair"
+  --title "10 GB transfer: throughput per link and cloud pair"
 ```
 
 Every run writes `output/<name>.png` at 300 dpi and `output/<name>.pdf` for the

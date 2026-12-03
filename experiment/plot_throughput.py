@@ -3,7 +3,8 @@
 
 Layout, as specified for the paper figures:
 
-    Panel (a): 10G scenario, panel (b): 100G scenario.
+    Panel (a): 10 GB transfer, panel (b): 100 GB transfer. The prefix names the
+    amount of data moved, not a link bandwidth.
 
     X: 3 links (source region -> destination region) per panel. Inside one link
        group the four schemes sit side by side and every scheme is drawn twice:
@@ -153,7 +154,7 @@ def error_value(values: list[float], mode: str) -> float:
 
 
 def draw_panel(ax, runs: dict[tuple[str, str, str], list[float]], ylabel: str, title: str, args: argparse.Namespace) -> None:
-    """Draw one scenario panel: 3 link groups of 4 schemes x 2 storage pairs."""
+    """Draw one panel: 3 link groups of 4 schemes x 2 storage pairs."""
     rng = np.random.default_rng(args.seed)
 
     peak = 0.0
@@ -240,8 +241,8 @@ def plot(panels: list[tuple[dict[tuple[str, str, str], list[float]], str, str]],
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data", type=Path, help="single-panel CSV: link,src_pair,scheme,run,value")
-    parser.add_argument("--data-10g", type=Path, help="CSV for panel (a), 10G scenario")
-    parser.add_argument("--data-100g", type=Path, help="CSV for panel (b), 100G scenario")
+    parser.add_argument("--data-10g", type=Path, help="CSV for panel (a), 10 GB transfer")
+    parser.add_argument("--data-100g", type=Path, help="CSV for panel (b), 100 GB transfer")
     parser.add_argument("--out", default="output/throughput-comparison", help="output path without extension; the default names the figure after its content")
     parser.add_argument("--err", choices=["sd", "sem", "ci"], default="sd", help="whisker meaning")
     parser.add_argument("--ylabel", default="Throughput (Mbps)", help="y label in single-panel mode")
@@ -263,9 +264,9 @@ def main() -> None:
     panels = []
     specs = []
     if args.data_10g:
-        specs.append((args.data_10g, args.ylabel_10g, "10G scenario"))
+        specs.append((args.data_10g, args.ylabel_10g, "10 GB transfer"))
     if args.data_100g:
-        specs.append((args.data_100g, args.ylabel_100g, "100G scenario"))
+        specs.append((args.data_100g, args.ylabel_100g, "100 GB transfer"))
 
     if specs:
         for idx, (path, ylabel, label) in enumerate(specs):
