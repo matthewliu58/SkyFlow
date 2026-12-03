@@ -3,13 +3,12 @@
 
 Layout, as specified for the paper figures:
 
-    Panel (a): ~10 GB transfer, drawn as completion time in seconds. Panel (b):
-    ~100 GB transfer, drawn as throughput. The prefix names the amount of data
-    moved, not a link bandwidth; the tilde marks the order of magnitude.
+    Panel (a): ~10 GB transfer, panel (b): ~100 GB transfer. The prefix names the
+    amount of data moved, not a link bandwidth; the tilde marks the order of
+    magnitude. Both panels report throughput in Gbps.
 
-    The CSVs store a rate, so panel (a) turns it into a duration: one run's
-    completion time is the bytes moved (``--size-10g`` GB) divided by that run's
-    rate.
+    The 10 GB sheet stores Mbps and the 100 GB sheet stores Gbps, so panel (a) is
+    scaled by 1e-3; that is a unit change only, the plotted quantity is the same.
 
     X: 3 links (source region -> destination region) per panel. Inside one link
        group the four schemes sit side by side and every scheme is drawn twice:
@@ -119,20 +118,17 @@ def load_runs(path: Path) -> dict[tuple[str, str, str], list[float]]:
     return runs
 
 
-# Megabits in one gigabyte; panel (a) divides the bytes moved by each run's rate.
-MBIT_PER_GB = 8000.0
+# The 10 GB sheet stores Mbps, the 100 GB sheet stores Gbps; both panels print Gbps.
+MBPS_TO_GBPS = 1e-3
 
 
-def to_completion_time(
-    runs: dict[tuple[str, str, str], list[float]], size_gb: float
+def scale_runs(
+    runs: dict[tuple[str, str, str], list[float]], factor: float
 ) -> dict[tuple[str, str, str], list[float]]:
-    """Rewrite per-run Mbps as per-run durations: bytes moved / rate.
-
-    A run that pushed ``size_gb`` GB at ``v`` Mbps needed ``size_gb * 8000 / v``
-    seconds, so the bar height becomes a completion time.
-    """
-    bits = size_gb * MBIT_PER_GB
-    return {key: [bits / value for value in values] for key, values in runs.items()}
+    """Multiply every run by ``factor`` so both panels share one unit."""
+    if factor == 1.0:
+        return runs
+    return {key: [value * factor for value in values] for key, values in runs.items()}
 
 
 def write_demo(path: Path, scale: str, n_runs: int, seed: int) -> None:
@@ -279,9 +275,8 @@ def main() -> None:
     parser.add_argument("--out", default="output/throughput-comparison", help="output path without extension; the default names the figure after its content")
     parser.add_argument("--err", choices=["sd", "sem", "ci"], default="sd", help="whisker meaning")
     parser.add_argument("--ylabel", default="Throughput (Mbps)", help="y label in single-panel mode")
-    parser.add_argument("--ylabel-10g", default="Completion time (s)", help="y label of panel (a)")
+    parser.add_argument("--ylabel-10g", default="Throughput (Gbps)", help="y label of panel (a)")
     parser.add_argument("--ylabel-100g", default="Throughput (Gbps)", help="y label of panel (b)")
-    parser.add_argument("--size-10g", type=float, default=10.0, help="GB moved in panel (a); completion time = size / rate")
     parser.add_argument("--ylim", type=float, help="y-axis cap in single-panel mode; unset means auto")
     parser.add_argument("--ylim-10g", type=float, help="y-axis cap of panel (a); unset means auto")
     parser.add_argument("--ylim-100g", type=float, help="y-axis cap of panel (b); unset means auto")
@@ -301,17 +296,16 @@ def main() -> None:
     panels = []
     specs = []
     if args.data_10g:
-        specs.append((args.data_10g, args.ylabel_10g, "~10 GB transfer", True, args.ylim_10g))
+        specs.append((args.data_10g, args.ylabel_10g, "~10 GB transfer", MBPS_TO_GBPS, args.ylim_10g))
     if args.data_100g:
-        specs.append((args.data_100g, args.ylabel_100g, "~100 GB transfer", False, args.ylim_100g))
+        specs.append((args.data_100g, args.ylabel_100g, "~100 GB transfer", 1.0, args.ylim_100g))
 
     if specs:
-        for idx, (path, ylabel, title, as_time, ylim) in enumerate(specs):
+        for idx, (path, ylabel, title, factor, ylim) in enumerate(specs):
             runs = load_runs(path)
             if not runs:
                 parser.error(f"no rows parsed from {path}")
-            if as_time:
-                runs = to_completion_time(runs, args.size_10g)
+            runs = scale_runs(runs, factor)
             panels.append((runs, ylabel, f"({chr(ord('a') + idx)}) {title}", ylim))
     elif args.data:
         runs = load_runs(args.data)

@@ -1,29 +1,35 @@
-# Experiment figures
+# Experiment 1: throughput comparison
 
 Paper figures for the SkyFlow evaluation. The scripts are data-driven: measurements
 go into a long-format CSV, the script only draws. Nothing here knows about the
 upload path, so the same plot works for any link x cloud pair x scheme comparison.
 
+This experiment lives in `experiment/exp1-throughput-comparison/`; a sibling
+directory holds each later experiment, so every figure keeps its own data, script
+and virtual environment.
+
 ## Layout
 
 ```text
 experiment/
-├── plot_throughput.py      # two-panel grouped strip plot: mean bar + jittered dots + whisker
-├── data/                   # long-format measurement CSVs
-│   ├── throughput-10g.csv  # synthetic template (replace with real runs)
-│   └── throughput-100g.csv
-├── output/                 # generated PNG + PDF (committed)
-└── requirements.txt
+├── exp1-throughput-comparison/   # this experiment
+│   ├── plot_throughput.py        # two-panel grouped strip plot: mean bar + jittered dots + whisker
+│   ├── data/                     # long-format measurement CSVs
+│   │   ├── throughput-10g.csv    # synthetic template (replace with real runs)
+│   │   └── throughput-100g.csv
+│   ├── output/                   # generated PNG + PDF (committed)
+│   └── requirements.txt
+└── exp2-.../                     # next experiment, same structure
 ```
 
 ## Visual encoding
 
 The figure has two panels, `(a) ~10 GB transfer` and `(b) ~100 GB transfer`. The
 prefix names the amount of data moved in the transfer, not a link bandwidth, and
-the tilde marks the order of magnitude. Panel (a) reports completion time in
-seconds, panel (b) reports throughput; the panel titles stay short and the y axis
-carries the unit. Inside one panel each bar answers one cell of `3 links x 4
-schemes x 2 object-storage pairs`:
+the tilde marks the order of magnitude. Both panels report throughput in Gbps, so
+the two transfer sizes can be compared bar by bar without a mental unit
+conversion. Inside one panel each bar answers one cell of `3 links x 4 schemes x
+2 object-storage pairs`:
 one link is a group of eight bars, and every scheme appears twice — plain fill for
 `GCS→GCS`, diagonal hatching for `Vultr→GCS`. `GCS→GCS` is Google Cloud Storage to
 Google Cloud Storage on both ends; `Vultr→GCS` reads from Vultr Object Storage and
@@ -66,9 +72,9 @@ asia-us west,GCS→GCS,SkyFlow,2,791.003
 | `run` | 1..N, one row per repetition (N = 5 in the paper) |
 | `value` | The rate column: Mbps in the 10 GB sheet, Gbps in the 100 GB sheet |
 
-Panel (a) does not draw `value` directly. A run that moved `--size-10g` GB at `v`
-Mbps needs `size * 8000 / v` seconds, so each rate is converted into that run's
-completion time before plotting.
+Panel (a) is scaled by `1e-3` because its sheet stores Mbps while the 100 GB sheet
+stores Gbps; that is a unit change only, so both panels print the same quantity.
+If a sheet already holds Gbps, edit the factor in `main()` rather than the CSV.
 
 An empty combination is skipped rather than drawn as a zero-height bar, so a
 partially filled sheet still produces a truthful figure.
@@ -87,12 +93,10 @@ python3 -m venv .venv
 .venv/bin/python plot_throughput.py --write-demo data/throughput-10g.csv --demo-scale 10g
 .venv/bin/python plot_throughput.py --write-demo data/throughput-100g.csv --demo-scale 100g
 
-# Two-panel figure: (a) ~10 GB completion time, (b) ~100 GB throughput.
-# The default --out already names the figure after its content. --ylim-10g caps
-# panel (a): one demo run needs 1642 s and would otherwise flatten every bar.
+# Two-panel figure: (a) ~10 GB transfer, (b) ~100 GB transfer, both in Gbps.
+# The default --out already names the figure after its content.
 .venv/bin/python plot_throughput.py \
-  --data-10g data/throughput-10g.csv --data-100g data/throughput-100g.csv \
-  --ylim-10g 700
+  --data-10g data/throughput-10g.csv --data-100g data/throughput-100g.csv
 
 # Single panel, when only one scenario is being shown.
 .venv/bin/python plot_throughput.py --data data/throughput-10g.csv \
@@ -113,8 +117,7 @@ camera-ready submission.
 | `--err` | `sd` | Whisker meaning: `sd`, `sem` (standard error) or `ci` (95% CI) |
 | `--note` | `5` | Run count printed as a caption hint; keep it equal to the real N |
 | `--seed` | `7` | Jitter seed; fixed so the same CSV always yields the same figure |
-| `--ylabel-10g` / `--ylabel-100g` | `Completion time (s)` / `Throughput (Gbps)` | Axis label only; no rescaling |
-| `--size-10g` | `10` | GB moved in panel (a); sets the divisor of the completion time |
+| `--ylabel-10g` / `--ylabel-100g` | `Throughput (Gbps)` / `Throughput (Gbps)` | Axis label only |
 | `--ylim` / `--ylim-10g` / `--ylim-100g` | auto | Y-axis cap; runs above it are dropped and the script prints how many, so the caption can say so |
 | `--ylabel` / `--title` | — | Single-panel mode only |
 
@@ -122,8 +125,5 @@ camera-ready submission.
 
 - The synthetic CSVs exist only to lay the figure out before the real measurements
   land. Delete them once real data is in place; the schema stays the same.
-- Completion time is inverted throughput, so one slow run stretches panel (a) much
-  harder than it would stretch a throughput plot; check the y axis after switching
-  from demo to real data.
 - `.venv/` is gitignored; the script, `data/` and the rendered figures in
   `output/` are tracked, so the current figure is visible from the repository.
