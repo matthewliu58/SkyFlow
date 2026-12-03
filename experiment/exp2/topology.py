@@ -37,6 +37,11 @@ PROXY_FACE = "#FFFFFF"
 PROXY_INK = "#1A1A1A"
 INK = "#1A1A1A"
 
+# A storage box stands for N co-located clients, drawn as a small stack of
+# offset plates (one plate per client) instead of a single rectangle.
+N_STORAGE_CLIENTS = 3
+STACK_OFFSET = 0.012
+
 # Everything is laid out in one unit square, so resizing the figure never
 # disturbs the geometry. Region: (x0, y0, width, height).
 REGIONS = {
@@ -51,17 +56,18 @@ REGIONS = {
 NODES = {
     "North America": {
         "Storage\nBeauharnois": (0.043, 0.645, 0.188, 0.155),
-        "Proxy\nBeauharnois": (0.267, 0.645, 0.188, 0.155),
+        "Skyflow Proxy\nBeauharnois": (0.267, 0.645, 0.188, 0.155),
     },
     "Asia": {
         "Storage\nSingapore": (0.543, 0.645, 0.188, 0.155),
-        "Proxy\nSingapore": (0.767, 0.645, 0.188, 0.155),
+        "Skyflow Proxy\nSingapore": (0.767, 0.645, 0.188, 0.155),
     },
     "Europe": {
-        "Proxy\nLondon": (0.135, 0.375, 0.190, 0.110),
-        "Proxy\nMilan": (0.405, 0.375, 0.190, 0.110),
-        "Proxy\nFrankfurt": (0.675, 0.375, 0.190, 0.110),
-        "Storage\nWarsaw": (0.405, 0.085, 0.190, 0.110),
+        "Skyflow Proxy\nLondon": (0.135, 0.375, 0.190, 0.110),
+        "Skyflow Proxy\nMilan": (0.405, 0.375, 0.190, 0.110),
+        "Skyflow Proxy\nFrankfurt": (0.675, 0.375, 0.190, 0.110),
+        "Storage\nWarsaw": (0.280, 0.085, 0.190, 0.110),
+        "Storage\nRoubaix": (0.510, 0.085, 0.190, 0.110),
     },
 }
 
@@ -70,8 +76,8 @@ BOX = {label: rect for boxes in NODES.values() for label, rect in boxes.items()}
 
 # Storage -> proxy inside one region: a plain line, the traffic never leaves.
 LOCAL_LINKS = [
-    ("Storage\nBeauharnois", "Proxy\nBeauharnois"),
-    ("Storage\nSingapore", "Proxy\nSingapore"),
+    ("Storage\nBeauharnois", "Skyflow Proxy\nBeauharnois"),
+    ("Storage\nSingapore", "Skyflow Proxy\nSingapore"),
 ]
 
 # Cross-region traffic: (tail, head, curvature). Every source proxy reaches every
@@ -85,9 +91,13 @@ CROSS_LINKS = [
     ((0.800, 0.645), (0.290, 0.485), 0.10),   # Proxy Singapore -> Proxy London
     ((0.830, 0.645), (0.550, 0.485), 0.06),   # Proxy Singapore -> Proxy Milan
     ((0.860, 0.645), (0.815, 0.485), 0.0),    # Proxy Singapore -> Proxy Frankfurt
-    ((0.230, 0.375), (0.425, 0.195), -0.15),  # Proxy London -> Storage Warsaw
-    ((0.500, 0.375), (0.500, 0.195), 0.0),    # Proxy Milan -> Storage Warsaw
-    ((0.770, 0.375), (0.575, 0.195), 0.15),   # Proxy Frankfurt -> Storage Warsaw
+    # Europe: every proxy reaches both storage sites.
+    ((0.230, 0.375), (0.375, 0.195), 0.08),   # London -> Warsaw
+    ((0.230, 0.375), (0.605, 0.195), -0.16),  # London -> Roubaix
+    ((0.500, 0.375), (0.375, 0.195), -0.10),  # Milan -> Warsaw
+    ((0.500, 0.375), (0.605, 0.195), 0.10),   # Milan -> Roubaix
+    ((0.770, 0.375), (0.375, 0.195), -0.16),  # Frankfurt -> Warsaw
+    ((0.770, 0.375), (0.605, 0.195), 0.08),   # Frankfurt -> Roubaix
 ]
 
 
@@ -118,20 +128,38 @@ def draw(font_size: int, size: float, out: str) -> None:
     for boxes in NODES.values():
         for label, (x0, y0, w, h) in boxes.items():
             storage = label.startswith("Storage")
-            ax.add_patch(
-                Rectangle(
-                    (x0, y0), w, h,
-                    facecolor=STORAGE_FACE if storage else PROXY_FACE,
-                    edgecolor=STORAGE_EDGE if storage else REGION_EDGE,
-                    linewidth=1.3, zorder=3,
+            if storage:
+                # Draw a stack of offset plates, back to front, so the group
+                # reads as several distinct clients rather than one box.
+                for i in range(N_STORAGE_CLIENTS):
+                    off = (N_STORAGE_CLIENTS - 1 - i) * STACK_OFFSET
+                    ax.add_patch(
+                        Rectangle(
+                            (x0 + off, y0 + off), w, h,
+                            facecolor=STORAGE_FACE, edgecolor=STORAGE_EDGE,
+                            linewidth=1.3, zorder=3 + i,
+                        )
+                    )
+                # Label sits on the top (front) plate.
+                ax.text(
+                    x0 + w / 2, y0 + h / 2, label,
+                    ha="center", va="center", fontsize=font_size - 2,
+                    color=STORAGE_INK, linespacing=1.9,
+                    zorder=3 + N_STORAGE_CLIENTS,
                 )
-            )
-            ax.text(
-                x0 + w / 2, y0 + h / 2, label,
-                ha="center", va="center", fontsize=font_size,
-                color=STORAGE_INK if storage else PROXY_INK,
-                linespacing=1.9, zorder=4,
-            )
+            else:
+                ax.add_patch(
+                    Rectangle(
+                        (x0, y0), w, h,
+                        facecolor=PROXY_FACE, edgecolor=REGION_EDGE,
+                        linewidth=1.3, zorder=3,
+                    )
+                )
+                ax.text(
+                    x0 + w / 2, y0 + h / 2, label,
+                    ha="center", va="center", fontsize=font_size - 2,
+                    color=PROXY_INK, linespacing=1.9, zorder=4,
+                )
 
     for src, dst in LOCAL_LINKS:
         sx, sy, sw, sh = BOX[src]
@@ -145,7 +173,8 @@ def draw(font_size: int, size: float, out: str) -> None:
                 tail, head,
                 connectionstyle=f"arc3,rad={rad}",
                 arrowstyle="-|>", mutation_scale=font_size,
-                linewidth=1.1, color=INK, shrinkA=0, shrinkB=0, zorder=2,
+                linewidth=1.1, color=INK, shrinkA=0, shrinkB=0,
+                zorder=3 + N_STORAGE_CLIENTS + 1,
             )
         )
 
