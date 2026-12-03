@@ -31,11 +31,12 @@ the two transfer sizes can be compared bar by bar without a mental unit
 conversion. Inside one panel each bar answers one cell of `3 links x 4 schemes x
 2 object-storage pairs`:
 one link is a group of eight bars, and every scheme appears twice — plain fill for
-`GCS→GCS`, diagonal hatching for `Vultr→GCS`. `GCS→GCS` is Google Cloud Storage to
-Google Cloud Storage on both ends; `Vultr→GCS` reads from Vultr Object Storage and
-writes to Google Cloud Storage. GCS is the official abbreviation for the GCP
-object store; Vultr Object Storage has no standard short form, so the vendor name
-is kept rather than borrowing "S3", which is an AWS product name.
+`GCS→GCS`, diagonal hatching for `non-GCS→GCS`. `GCS→GCS` is Google Cloud Storage
+to Google Cloud Storage on both ends; `non-GCS→GCS` reads from a non-Google object
+store and writes to Google Cloud Storage. GCS is the official abbreviation for the
+GCP object store; the other pair is described by what it is not, because the
+source side is any S3-compatible store (Vultr Object Storage in the current runs)
+and naming one vendor would understate the claim.
 
 | Element | Meaning |
 |---|---|
@@ -43,7 +44,7 @@ is kept rather than borrowing "S3", which is an AWS product name.
 | Black dots | Every individual run, jittered horizontally so they do not overlap |
 | Whisker on top | Standard deviation by default; `--err sem` or `--err ci` for the others |
 | Plain fill | `GCS→GCS` — Google Cloud Storage to Google Cloud Storage |
-| Diagonal hatching | `Vultr→GCS` — Vultr Object Storage to Google Cloud Storage |
+| Diagonal hatching | `non-GCS→GCS` — non-Google object store to Google Cloud Storage |
 | Bar colour | Scheme: Skyplane / Rclone / GST / SkyFlow |
 | Shared legend on the right | Schemes by colour, storage pairs by fill style |
 | Bold label under each group | Link, source region -> destination region (`Asia→US West`) |
@@ -67,7 +68,7 @@ asia-us west,GCS→GCS,SkyFlow,2,791.003
 | Column | Allowed values |
 |---|---|
 | `link` | Source region -> destination region, e.g. `asia-us west` (must match `LINKS`) |
-| `src_pair` | `GCS→GCS`, `Vultr→GCS` (must match `SRC_PAIRS`) |
+| `src_pair` | `GCS→GCS`, `non-GCS→GCS` (must match `SRC_PAIRS`) |
 | `scheme` | `Skyplane`, `Rclone`, `GST`, `SkyFlow` |
 | `run` | 1..N, one row per repetition (N = 5 in the paper) |
 | `value` | The rate column: Mbps in the 10 GB sheet, Gbps in the 100 GB sheet |

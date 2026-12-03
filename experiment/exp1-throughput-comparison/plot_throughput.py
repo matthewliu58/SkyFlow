@@ -13,7 +13,7 @@ Layout, as specified for the paper figures:
     X: 3 links (source region -> destination region) per panel. Inside one link
        group the four schemes sit side by side and every scheme is drawn twice:
            plain fill     GCS->GCS    (Google Cloud Storage to Google Cloud Storage)
-           diagonal hatch Vultr->GCS  (Vultr Object Storage to Google Cloud Storage)
+           diagonal hatch non-GCS->GCS  (any non-GCS object store to Google Cloud Storage)
        One shared legend on the right names the schemes by colour and the
        storage pairs by fill style.
 
@@ -52,16 +52,16 @@ LINK_LABELS = {
     "europe-us west": "Europe→US West",
 }
 # GCS = Google Cloud Storage, the official abbreviation for the GCP object
-# store. Vultr Object Storage has no standard short form, so the vendor name is
-# kept rather than borrowing "S3", which is an AWS product name.
-SRC_PAIRS = ["GCS→GCS", "Vultr→GCS"]
+# store. The other pair is named by what it is not, because the source side can
+# be any non-Google object store; naming one vendor would understate the claim.
+SRC_PAIRS = ["GCS→GCS", "non-GCS→GCS"]
 # Legend label per storage pair; equals the data key unless the paper wording
 # differs from the CSV wording.
-SRC_PAIR_LABELS = {"GCS→GCS": "GCS→GCS", "Vultr→GCS": "Vultr→GCS"}
+SRC_PAIR_LABELS = {"GCS→GCS": "GCS→GCS", "non-GCS→GCS": "non-GCS→GCS"}
 SCHEMES = ["Skyplane", "Rclone", "GST", "SkyFlow"]
 
 # Plain fill vs. diagonal hatching is what tells the two storage pairs apart.
-SRC_PAIR_HATCH = {"GCS→GCS": None, "Vultr→GCS": "///"}
+SRC_PAIR_HATCH = {"GCS→GCS": None, "non-GCS→GCS": "///"}
 
 SCHEME_COLORS = {
     "Skyplane": "#4C72B0",
@@ -91,20 +91,20 @@ GROUP_SPAN = GROUP_WIDTH + GROUP_GAP
 # --write-demo; the spreads are deliberately uneven so the overlay is visible.
 DEMO_10G = {
     ("asia-us west", "GCS→GCS"): {"Skyplane": (620, 45), "Rclone": (300, 62), "GST": (545, 76), "SkyFlow": (785, 20)},
-    ("asia-us west", "Vultr→GCS"): {"Skyplane": (500, 64), "Rclone": (240, 76), "GST": (410, 92), "SkyFlow": (675, 35)},
+    ("asia-us west", "non-GCS→GCS"): {"Skyplane": (500, 64), "Rclone": (240, 76), "GST": (410, 92), "SkyFlow": (675, 35)},
     ("oceania-us west", "GCS→GCS"): {"Skyplane": (575, 40), "Rclone": (282, 55), "GST": (468, 66), "SkyFlow": (720, 24)},
-    ("oceania-us west", "Vultr→GCS"): {"Skyplane": (455, 68), "Rclone": (220, 72), "GST": (385, 86), "SkyFlow": (640, 31)},
+    ("oceania-us west", "non-GCS→GCS"): {"Skyplane": (455, 68), "Rclone": (220, 72), "GST": (385, 86), "SkyFlow": (640, 31)},
     ("europe-us west", "GCS→GCS"): {"Skyplane": (540, 50), "Rclone": (262, 58), "GST": (442, 70), "SkyFlow": (695, 26)},
-    ("europe-us west", "Vultr→GCS"): {"Skyplane": (430, 72), "Rclone": (205, 82), "GST": (360, 98), "SkyFlow": (612, 39)},
+    ("europe-us west", "non-GCS→GCS"): {"Skyplane": (430, 72), "Rclone": (205, 82), "GST": (360, 98), "SkyFlow": (612, 39)},
 }
 
 DEMO_100G = {
     ("asia-us west", "GCS→GCS"): {"Skyplane": (3.10, 0.22), "Rclone": (1.52, 0.30), "GST": (2.70, 0.39), "SkyFlow": (3.90, 0.10)},
-    ("asia-us west", "Vultr→GCS"): {"Skyplane": (2.50, 0.31), "Rclone": (1.20, 0.37), "GST": (2.05, 0.45), "SkyFlow": (3.38, 0.17)},
+    ("asia-us west", "non-GCS→GCS"): {"Skyplane": (2.50, 0.31), "Rclone": (1.20, 0.37), "GST": (2.05, 0.45), "SkyFlow": (3.38, 0.17)},
     ("oceania-us west", "GCS→GCS"): {"Skyplane": (2.88, 0.20), "Rclone": (1.41, 0.28), "GST": (2.34, 0.33), "SkyFlow": (3.60, 0.12)},
-    ("oceania-us west", "Vultr→GCS"): {"Skyplane": (2.28, 0.33), "Rclone": (1.10, 0.35), "GST": (1.92, 0.42), "SkyFlow": (3.20, 0.15)},
+    ("oceania-us west", "non-GCS→GCS"): {"Skyplane": (2.28, 0.33), "Rclone": (1.10, 0.35), "GST": (1.92, 0.42), "SkyFlow": (3.20, 0.15)},
     ("europe-us west", "GCS→GCS"): {"Skyplane": (2.70, 0.26), "Rclone": (1.31, 0.29), "GST": (2.22, 0.36), "SkyFlow": (3.45, 0.14)},
-    ("europe-us west", "Vultr→GCS"): {"Skyplane": (2.15, 0.35), "Rclone": (1.02, 0.40), "GST": (1.80, 0.48), "SkyFlow": (3.05, 0.19)},
+    ("europe-us west", "non-GCS→GCS"): {"Skyplane": (2.15, 0.35), "Rclone": (1.02, 0.40), "GST": (1.80, 0.48), "SkyFlow": (3.05, 0.19)},
 }
 
 
