@@ -1,0 +1,93 @@
+"""Shared palette and helpers for the 6.2 result figures.
+
+Three figures compare the same three routing configurations (throughput-cost
+scatter, stability box plots, fairness vs throughput). The colour that stands
+for a configuration has to be identical across them, otherwise a reader learns
+the mapping three times and still gets confused. Keeping the palette in one
+module makes that a property of the code instead of a thing to remember.
+
+topology.py deliberately does not import this: the topology figure encodes
+storage-vs-proxy, not configurations, so it has its own (grey/white) scheme.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+
+# The three configurations, weakest-to-strongest in the order they are quoted
+# in the text. SkyFlow last so it is drawn on top when curves overlap.
+CONFIGS = ["Throughput-Optimal", "Cost-Optimal", "SkyFlow"]
+
+# Blue and orange for the two pure baselines, red for SkyFlow. This repeats the
+# mapping already used by the throughput figure in exp1, so the red series is
+# recognisably "ours" without reading the legend.
+CONFIG_COLORS = {
+    "Throughput-Optimal": "#4C72B0",
+    "Cost-Optimal": "#DD8452",
+    "SkyFlow": "#C44E52",
+}
+
+# Marker shapes survive a grayscale print where hues collapse, so every figure
+# that puts configurations side by side also varies the marker.
+CONFIG_MARKERS = {"Throughput-Optimal": "s", "Cost-Optimal": "^", "SkyFlow": "o"}
+
+INK = "#1A1A1A"
+GRID = "#BBBBBB"
+MUTED = "#6E6E6E"
+DPI = 300
+
+
+def apply_style() -> None:
+    """One look for all three figures: full frame, dotted grid, bold axis labels."""
+    plt.rcParams.update(
+        {
+            "font.size": 11,
+            "axes.labelsize": 12,
+            "axes.labelweight": "bold",
+            "axes.linewidth": 0.9,
+            "axes.edgecolor": INK,
+            "axes.titlesize": 12.5,
+            "xtick.labelsize": 10.5,
+            "ytick.labelsize": 10.5,
+            "xtick.color": INK,
+            "ytick.color": INK,
+            "legend.fontsize": 10,
+            "legend.frameon": True,
+            "legend.edgecolor": "black",
+            "grid.color": GRID,
+            "grid.linestyle": ":",
+            "grid.linewidth": 0.6,
+            # Type 3 font embedding is kept on purpose: it preserves the text
+            # rendering exactly, and the paper PDFs are the only consumer.
+        }
+    )
+
+
+def full_frame(ax) -> None:
+    """All four spines visible and black, matching the exp1 figure template."""
+    for side in ("top", "right", "bottom", "left"):
+        ax.spines[side].set_visible(True)
+        ax.spines[side].set_linewidth(0.9)
+        ax.spines[side].set_color(INK)
+
+
+def save(fig, out: str, tight: bool = True) -> None:
+    """Write PNG (300 dpi) and PDF next to each other, then close the figure.
+
+    ``tight=False`` keeps the canvas exactly the size given to ``figsize``,
+    which is what a square figure needs: a tight crop would shave unequal
+    margins off the two axes and the page would stop being square.
+    """
+    path = Path(out)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for ext in ("png", "pdf"):
+        target = path.with_suffix("." + ext)
+        fig.savefig(target, dpi=DPI, bbox_inches="tight" if tight else None)
+        print(f"wrote {target}")
+    plt.close(fig)

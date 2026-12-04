@@ -1,4 +1,4 @@
-# Experiment 2: cross-region topology figure
+# Experiment 2: topology figure and the section 6.2 result figures
 
 Paper figure for the SkyFlow topology. Two source regions each hold a storage
 bucket and a proxy; Europe holds two proxies and the bucket that receives the
@@ -43,12 +43,82 @@ Because everything is placed in one unit square (`REGIONS`, `NODES`,
 geometry: `--size 6.4` and `--size 9` produce the same layout at different
 resolutions.
 
+## Result figures (section 6.2)
+
+Three scripts, one per claim, all comparing the same three configurations:
+
+| Script | Output | Figure | Question it answers |
+| --- | --- | --- | --- |
+| `throughput_cost.py` | `output/throughput-cost.{png,pdf}` | Fig. 1 | One vertical strip per (transfer pair, configuration) at that path's fixed unit price: x = cost per GB, y = throughput of each task. Colour = configuration, marker shape = pair (◇ = Asia→Europe, △ = North America→Europe; the filled pentagons in the legend are colour keys only). Does SkyFlow buy the baseline throughput at near-baseline cost? |
+| `stability.py` | `output/stability.{png,pdf}` | Fig. 2 | One axes, two boxes per configuration: solid = queue-backlog variance (the effect), hatched = node-bandwidth variance (the control that rules out a calmer network). Both are Gbps², so they share one axis instead of two panels |
+| `fairness_throughput.py` | `output/fairness-throughput.{png,pdf}` | Fig. 3 | Dual axis over the increasing input-load tiers: Jain (solid, circles) against aggregated throughput (dashed, squares) |
+
+`figure_style.py` holds the shared palette, so a configuration keeps one colour
+and one marker across all three figures (blue = Throughput-Optimal, orange =
+Cost-Optimal, red = SkyFlow). The topology figure does not import it: it encodes
+storage-vs-proxy, not configurations.
+
+Fig. 1 keeps the x coordinate fixed within a pair/configuration: the forwarding
+cost per GB is the unit price of the path the configuration chose, not something
+measured per task, so every task of that group sits at the same x. Only the
+throughput a task achieves varies, which is the vertical spread of the faint dots;
+the large marker is their mean and the whisker their standard deviation. The
+horizontal jitter is cosmetic — it separates overlapping dots and must not be
+read as price variance. Colour carries the configuration, marker shape the pair.
+
+Fig. 1 is drawn on a square canvas (`--size`, default 5.6 in) and saved without
+`bbox_inches="tight"`: a tight crop would trim unequal margins off the four sides
+and the page would stop being square. The two figures are meant to sit side by
+side in the paper, so they share the same shape as the topology figure.
+
+Every script is data-driven and can emit a synthetic CSV with the same schema,
+which is how `data/` is populated today. The numbers in the synthetic data
+encode the expected claim; they are placeholders for the measured runs.
+
+```bash
+cd experiment/exp2
+
+# Synthetic data (repeatable: the seed is fixed)
+.venv/bin/python throughput_cost.py --write-demo data/throughput-cost.csv
+.venv/bin/python stability.py --write-demo data/stability.csv
+.venv/bin/python fairness_throughput.py --write-demo data/fairness-throughput.csv
+
+# Render from CSV
+.venv/bin/python throughput_cost.py --data data/throughput-cost.csv
+.venv/bin/python stability.py --data data/stability.csv
+.venv/bin/python fairness_throughput.py --data data/fairness-throughput.csv
+```
+
+### CSV schemas
+
+| Script | Columns |
+| --- | --- |
+| `throughput_cost.py` | `link,config,task_id,task_size_gb,cost_per_gb_usd,throughput_gbps` (one row per task; `link` is also the panel key, listed in `LINKS`/`LINK_LABELS`) |
+| `stability.py` | `config,metric,value`, with `metric` = `queue_variance` or `bandwidth_variance`; the value unit is Gbps² |
+| `fairness_throughput.py` | `scheme,tier,time_s,jain,throughput_gbps`, with `tier` = 30/50/70/90 (percent of offered load) |
+
+### Caption facts
+
+Each script prints the numbers the caption has to quote, so they cannot drift
+apart from the data:
+
+| Script | Printed |
+| --- | --- |
+| `throughput_cost.py` | that the unit price per pair/configuration comes from the path (not from task variance), dot = one task, whisker = SD of throughput |
+| `stability.py` | run duration, sampling interval, variance window, samples per box (`--duration`, `--interval`, `--window`, `--runs`) and what solid vs hatched means; add `--logy` if the variances span decades |
+| `fairness_throughput.py` | tier length (`--tier-seconds`), line-style key, and the note that SkyFlow's Jain spread stays narrow across tiers |
+
 ## Layout
 
 ```text
 experiment/exp2/
-├── topology.py        # draws the figure, no external data
-├── output/            # generated PNG + PDF (committed)
+├── topology.py             # topology figure, no external data
+├── throughput_cost.py      # Fig. 1: throughput vs cost per GB
+├── stability.py            # Fig. 2: queue and bandwidth variance box plots
+├── fairness_throughput.py  # Fig. 3: Jain vs throughput over load tiers
+├── figure_style.py         # shared palette for the three result figures
+├── data/                   # synthetic CSVs matching the harness schema
+├── output/                 # generated PNG + PDF (committed)
 ├── requirements.txt
 └── README.md
 ```

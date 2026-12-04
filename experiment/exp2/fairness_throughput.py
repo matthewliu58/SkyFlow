@@ -1,0 +1,221 @@
+"""Figure 3: fairness and throughput move together, they are not a trade-off.
+
+X is the experiment timeline. The background bands are the input-load tiers
+(30% -> 50% -> 70% -> 90% of the offered load), separated by dashed vertical
+lines. Left axis: Jain index. Right axis: aggregate throughput.
+
+SkyFlow and Throughput-Optimal each get two curves: Jain as a solid line with
+circle markers, throughput as a dashed line with square markers. The reading the
+figure has to support: SkyFlow's two curves rise and saturate together, while
+Throughput-Optimal's Jain rolls over as the load grows — its extra throughput is
+paid for in fairness.
+
+Data: long CSV with ``scheme,tier,time_s,jain,throughput_gbps``.
+
+Run:
+    python fairness_throughput.py --write-demo data/fairness-throughput.csv
+    python fairness_throughput.py --data data/fairness-throughput.csv
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+from collections import defaultdict
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.transforms import blended_transform_factory
+
+from figure_style import (
+    CONFIG_COLORS,
+    INK,
+    MUTED,
+    apply_style,
+    full_frame,
+    save,
+)
+
+# Only two configurations are compared here: Cost-Optimal is a cost baseline,
+# its Jain curve would add a third story to a figure that asks one question.
+SCHEMES = ["Throughput-Optimal", "SkyFlow"]
+
+TIERS = [30, 50, 70, 90]
+
+# Per-tier targets used by --write-demo: (Jain, aggregate throughput in Gbps).
+# SkyFlow's Jain keeps climbing with the load; Throughput-Optimal's peaks in the
+# middle tier and then falls away while its throughput keeps rising.
+DEMO = {
+    "Throughput-Optimal": {
+        "jain": [0.958, 0.949, 0.905, 0.812],
+        "thr": [1.35, 2.55, 3.60, 3.82],
+    },
+    "SkyFlow": {
+        "jain": [0.940, 0.972, 0.981, 0.984],
+        "thr": [1.05, 1.95, 2.92, 3.48],
+    },
+}
+
+
+def load_series(path: Path) -> dict[str, list[tuple[float, float, float, float]]]:
+    """Read the long CSV into scheme -> [(time, tier, jain, throughput)], time-sorted."""
+    series: dict[str, list[tuple[float, float, float, float]]] = defaultdict(list)
+    with path.open(newline="") as fh:
+        for row in csv.DictReader(fh):
+            series[row["scheme"].strip()].append(
+                (
+                    float(row["time_s"]),
+                    float(row["tier"]),
+                    float(row["jain"]),
+                    float(row["throughput_gbps"]),
+                )
+            )
+    for rows in series.values():
+        rows.sort()
+    return series
+
+
+def write_demo(path: Path, tier_seconds: int, sample_interval: int, seed: int) -> None:
+    rng = np.random.default_rng(seed)
+    per_tier = max(2, tier_seconds // sample_interval)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["scheme", "tier", "time_s", "jain", "throughput_gbps"])
+        for scheme in SCHEMES:
+            jain_targets = DEMO[scheme]["jain"]
+            thr_targets = DEMO[scheme]["thr"]
+            time = 0.0
+            prev_jain, prev_thr = jain_targets[0], thr_targets[0]
+            for tier, jain, thr in zip(TIERS, jain_targets, thr_targets):
+                # Each tier ramps from the previous tier's level to its own, so
+                # the curve shows how fast the controllers settle, not a step.
+                for k in range(per_tier):
+                    frac = k / (per_tier - 1)
+                    j = prev_jain + (jain - prev_jain) * frac + rng.normal(0, 0.004)
+                    g = prev_thr + (thr - prev_thr) * frac + rng.normal(0, 0.05)
+                    writer.writerow(
+                        [scheme, tier, f"{time:.1f}", f"{min(1.0, max(0.0, j)):.4f}", f"{max(0.0, g):.3f}"]
+                    )
+                    time += sample_interval
+                prev_jain, prev_thr = jain, thr
+    rows = len(SCHEMES) * len(TIERS) * per_tier
+    print(f"wrote demo data -> {path} ({rows} rows, {per_tier} samples per tier)")
+
+
+def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, tier_seconds: int, jain_lim: tuple[float, float] | None) -> None:
+    apply_style()
+    fig, ax = plt.subplots(figsize=(7.4, 4.3))
+    ax2 = ax.twinx()
+
+    # Tier bands come first so every curve sits on top of the shading. Only the
+    # boundaries are drawn as lines; the alternating fill just groups the bands
+    # without adding another line to read.
+    tiers = sorted({tier for rows in series.values() for _, tier, _, _ in rows})
+    band_transform = blended_transform_factory(ax.transData, ax.transAxes)
+    for idx, tier in enumerate(tiers):
+        times = [t for rows in series.values() for t, tier_of_row, _, _ in rows if tier_of_row == tier]
+        if not times:
+            continue
+        left, right = min(times), max(times)
+        ax.axvspan(left, right, color="#4D4D4D", alpha=0.055 if idx % 2 == 0 else 0.015, zorder=0)
+        ax.text(
+            (left + right) / 2, 1.015, f"{tier:g}%", transform=band_transform,
+            ha="center", va="bottom", fontsize=10, color=MUTED,
+        )
+
+    handles = []
+    for scheme in SCHEMES:
+        rows = series.get(scheme)
+        if not rows:
+            continue
+        times = [row[0] for row in rows]
+        jain = [row[2] for row in rows]
+        thr = [row[3] for row in rows]
+        color = CONFIG_COLORS[scheme]
+
+        # Solid + circle for fairness, dashed + square for throughput: the two
+        # quantities stay separable in grayscale, and the axis is named in the
+        # legend instead of relying on the reader noticing which side is which.
+        h_jain, = ax.plot(
+            times, jain, color=color, linestyle="-", linewidth=1.6,
+            marker="o", markersize=4.8, markerfacecolor=color,
+            markeredgecolor="white", markeredgewidth=0.7, zorder=6,
+            label=f"{scheme} · Jain (left)",
+        )
+        h_thr, = ax2.plot(
+            times, thr, color=color, linestyle="--", linewidth=1.5,
+            marker="s", markersize=4.4, markerfacecolor="white",
+            markeredgecolor=color, markeredgewidth=1.0, zorder=5,
+            label=f"{scheme} · throughput (right)",
+        )
+        handles += [h_jain, h_thr]
+
+    # Boundary lines last so they cross the shading but stay behind the curves.
+    for prev_tier in tiers[:-1]:
+        prev_times = [t for rows in series.values() for t, tier, _, _ in rows if tier == prev_tier]
+        if prev_times:
+            ax.axvline(max(prev_times), color="#8C8C8C", linestyle=(0, (4, 3)), linewidth=0.9, zorder=2)
+
+    if jain_lim:
+        ax.set_ylim(*jain_lim)
+    else:
+        lowest = min((row[2] for rows in series.values() for row in rows), default=0.0)
+        ax.set_ylim(max(0.0, lowest - 0.05), 1.005)
+    ax2.set_ylim(0, max((row[3] for rows in series.values() for row in rows), default=1.0) * 1.15)
+
+    ax.set_xlabel("Experiment timeline (s)")
+    ax.set_ylabel("Jain fairness index")
+    ax2.set_ylabel("Aggregate throughput (Gbps)")
+    ax.yaxis.grid(True)
+    ax.set_axisbelow(True)
+    full_frame(ax)
+    ax2.spines["right"].set_linewidth(0.9)
+    ax2.spines["right"].set_color(INK)
+
+    ax.legend(
+        handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.16),
+        ncol=2, title="solid + circle = fairness · dashed + square = throughput",
+        title_fontsize=9.5, fontsize=10, borderaxespad=0.2,
+    )
+    save(fig, out)
+    print(
+        f"caption hint: tiers switch every {tier_seconds} s · "
+        f"Jain on the left axis, throughput on the right · "
+        "SkyFlow's Jain spread across tiers stays narrow"
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--data", type=Path, help="CSV: scheme,tier,time_s,jain,throughput_gbps")
+    parser.add_argument("--out", default="output/fairness-throughput", help="output path without extension")
+    parser.add_argument("--tier-seconds", type=int, default=120, help="duration of one input-load tier in seconds")
+    parser.add_argument("--sample-interval", type=int, default=10, help="seconds between plotted samples")
+    parser.add_argument("--jain-lim", type=float, nargs=2, metavar=("LOW", "HIGH"), help="explicit left-axis limits")
+    parser.add_argument("--seed", type=int, default=7, help="demo-data seed; fixed for reproducibility")
+    parser.add_argument("--write-demo", type=Path, help="emit a synthetic CSV instead of plotting")
+    args = parser.parse_args()
+
+    if args.write_demo:
+        write_demo(args.write_demo, args.tier_seconds, args.sample_interval, args.seed)
+        return
+    if not args.data:
+        parser.error("pass --data or --write-demo")
+
+    series = load_series(args.data)
+    if not series:
+        parser.error(f"no rows parsed from {args.data}")
+    jain_lim = tuple(args.jain_lim) if args.jain_lim else None
+    draw(series, args.out, args.tier_seconds, jain_lim)
+
+
+if __name__ == "__main__":
+    main()
