@@ -52,7 +52,7 @@ Three scripts, one per claim, all comparing the same three configurations:
 | --- | --- | --- | --- |
 | `throughput_cost.py` | `output/throughput-cost.{png,pdf}` | Fig. 1 | One vertical strip per (transfer pair, configuration) at that path's fixed unit price: x = cost per GB, y = throughput of each task. Colour = configuration, marker shape = pair (◇ = Asia→Europe, △ = North America→Europe; the filled pentagons in the legend are colour keys only). Does SkyFlow buy the baseline throughput at near-baseline cost? |
 | `stability.py` | `output/stability.{png,pdf}` | Fig. 2 | One axes, two boxes per configuration: solid = queue-backlog variance (the effect), hatched = node-bandwidth variance (the control that rules out a calmer network). Both are Gbps², so they share one axis instead of two panels |
-| `fairness_throughput.py` | `output/fairness-throughput.{png,pdf}` | Fig. 3 | SkyFlow only, dual axis over the increasing input-load tiers: Jain (solid, circles) against aggregated throughput (dashed, squares). The figure is not a comparison — it shows one configuration's two curves rising together |
+| `fairness_throughput.py` | `output/fairness-throughput.{png,pdf}` | Fig. 3 | SkyFlow only, dual axis over the increasing input-load tiers: Jain in red (solid, circles, left) against aggregated throughput in black (dashed, squares, right); only the curves are coloured, axis labels stay black. The figure is not a comparison — colour encodes the quantity here, since there is only one scheme |
 
 `figure_style.py` holds the shared palette, so a configuration keeps one colour
 and one marker across all three figures (blue = Throughput-Optimal, orange =
@@ -110,7 +110,7 @@ apart from the data:
 | --- | --- |
 | `throughput_cost.py` | that the unit price per pair/configuration comes from the path (not from task variance), dot = one task, whisker = SD of throughput |
 | `stability.py` | run duration, sampling interval, variance window, samples per box (`--duration`, `--interval`, `--window`, `--runs`) and what solid vs hatched means; add `--logy` if the variances span decades |
-| `fairness_throughput.py` | tier length (`--tier-seconds`) and the line-style key (solid = Jain on the left axis, dashed = throughput on the right) |
+| `fairness_throughput.py` | tier length (`--tier-seconds`) and the line key (solid red = Jain on the left axis, dashed black = throughput on the right) |
 
 ## Layout
 

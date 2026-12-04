@@ -10,7 +10,9 @@ that its fairness is not bought with throughput. How the baselines behave under
 the same ramp is argued in the text instead of being drawn twice.
 
 SkyFlow gets two curves: Jain as a solid line with circle markers, throughput as
-a dashed line with square markers.
+a dashed line with square markers. With one scheme on the page, colour no longer
+encodes a configuration, so it encodes the quantity instead and each curve is
+matched to its own axis label.
 
 Data: long CSV with ``scheme,tier,time_s,jain,throughput_gbps``.
 
@@ -36,7 +38,6 @@ from matplotlib.transforms import blended_transform_factory
 
 from figure_style import (
     BAND,
-    CONFIG_COLORS,
     DIVIDER,
     INK,
     MUTED,
@@ -49,6 +50,12 @@ from figure_style import (
 # load grows), so a baseline series would only invite a comparison the caption
 # does not make.
 SCHEMES = ["SkyFlow"]
+
+# Colour encodes the quantity, not a configuration: with a single scheme on the
+# page, one red curve and one black curve are what keeps the two axes apart. Red
+# is SkyFlow's own palette colour; black keeps the throughput curve at text ink.
+JAIN_COLOR = "#C44E52"
+THROUGHPUT_COLOR = INK
 
 TIERS = [30, 50, 70, 90]
 
@@ -144,21 +151,20 @@ def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, t
         times = [row[0] for row in rows]
         jain = [row[2] for row in rows]
         thr = [row[3] for row in rows]
-        color = CONFIG_COLORS[scheme]
 
         # Solid + circle for fairness, dashed + square for throughput: the two
         # quantities stay separable in grayscale, and the axis is named in the
         # legend instead of relying on the reader noticing which side is which.
         h_jain, = ax.plot(
-            times, jain, color=color, linestyle="-", linewidth=1.35,
-            marker="o", markersize=4.2, markerfacecolor=color,
+            times, jain, color=JAIN_COLOR, linestyle="-", linewidth=1.35,
+            marker="o", markersize=4.2, markerfacecolor=JAIN_COLOR,
             markeredgecolor="white", markeredgewidth=0.7, zorder=6,
             label="Jain fairness index (left)",
         )
         h_thr, = ax2.plot(
-            times, thr, color=color, linestyle="--", linewidth=1.25,
+            times, thr, color=THROUGHPUT_COLOR, linestyle="--", linewidth=1.25,
             marker="s", markersize=3.9, markerfacecolor="white",
-            markeredgecolor=color, markeredgewidth=0.9, zorder=5,
+            markeredgecolor=THROUGHPUT_COLOR, markeredgewidth=0.9, zorder=5,
             label="Aggregate throughput (right)",
         )
         handles += [h_jain, h_thr]
@@ -177,6 +183,8 @@ def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, t
     ax2.set_ylim(0, max((row[3] for rows in series.values() for row in rows), default=1.0) * 1.15)
 
     ax.set_xlabel("Experiment timeline (s)")
+    # Labels stay ink-black: only the curves carry the two colours, so the text
+    # keeps the same weight and value as every other label on the page.
     ax.set_ylabel("Jain fairness index")
     ax2.set_ylabel("Aggregate throughput (Gbps)")
     ax.yaxis.grid(True)
