@@ -1,0 +1,9 @@
+strategy,t0_min,latency_p50_s,latency_p95_s,cost_usd,cold_starts
+SkyFlow,0,208,318,12.0,41
+SkyFlow,1,121,196,13.4,27
+SkyFlow,2,88,148,15.7,19
+SkyFlow,5,64,112,19.3,13
+SkyFlow,10,53,94,25.1,9
+SkyFlow,20,48,87,34.6,7
+SkyFlow,40,46,83,49.2,6
+Static over-provision,,44,78,66.5,0
