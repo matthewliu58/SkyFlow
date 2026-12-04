@@ -221,7 +221,7 @@ def draw_panel(ax, runs: dict[tuple[str, str, str], list[float]], ylabel: str, t
         undrawn = 0
     ax.set_ylabel(ylabel, fontsize=12, fontweight="bold")
     if title:
-        ax.set_title(title, fontsize=13, pad=10)
+        ax.set_title(title, fontsize=13, fontweight="bold", pad=10)
     ax.yaxis.grid(True, ls=":", lw=0.6, color="#bbbbbb", zorder=1)
     ax.set_axisbelow(True)
     # Full box: all four spines stay visible, matching the paper template.
