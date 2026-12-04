@@ -69,7 +69,7 @@ LINK_LABELS = {
 LINK_MARKERS = {"asia-europe": "D", "north-america-europe": "^"}
 # A diamond reads heavier than a triangle at the same point size, so the two
 # shapes are tuned to carry the same visual weight.
-LINK_MARKER_SIZES = {"asia-europe": 9.0, "north-america-europe": 11.5}
+LINK_MARKER_SIZES = {"asia-europe": 16.0, "north-america-europe": 19.0}
 CONFIG_KEY_MARKER = "p"
 
 # Per-link level: (cost per GB USD, throughput Gbps) at the Throughput-Optimal
@@ -212,12 +212,12 @@ def draw(
             # whisker; an x whisker would suggest the unit price fluctuates.
             ax.errorbar(
                 price, mean_y, yerr=sd_y, fmt="none",
-                ecolor=INK, elinewidth=0.9, capsize=3.0, capthick=0.9, zorder=4,
+                ecolor=INK, elinewidth=1.0, capsize=4.0, capthick=1.0, zorder=4,
             )
             ax.plot(
                 price, mean_y, marker=marker, markersize=marker_size,
                 linestyle="none", markerfacecolor=color, markeredgecolor=INK,
-                markeredgewidth=0.9, zorder=5,
+                markeredgewidth=1.1, zorder=5,
             )
             x_max = max(x_max, price)
             y_max = max(y_max, max(thrs))
@@ -252,24 +252,27 @@ def draw(
     # inside the empty band under the clouds rather than outside the axes, so
     # the figure stays one rectangle.
     handles = [
-        Line2D([], [], marker=CONFIG_KEY_MARKER, linestyle="none", markersize=8,
+        Line2D([], [], marker=CONFIG_KEY_MARKER, linestyle="none", markersize=15,
                markerfacecolor=CONFIG_COLORS[cfg], markeredgecolor=INK, label=cfg)
         for cfg in CONFIGS
     ] + [
         Line2D([], [], marker=LINK_MARKERS.get(link, "D"), linestyle="none",
-               markersize=7.5, markerfacecolor="white", markeredgecolor=INK,
-               label=LINK_LABELS.get(link, link))
+               markersize=15, markerfacecolor="white", markeredgecolor=INK,
+               markeredgewidth=1.1, label=LINK_LABELS.get(link, link))
         for link in links
     ]
     ax.legend(
         handles=handles, loc="lower center", bbox_to_anchor=(0.5, 0.02),
-        ncol=2, fontsize=9.5, frameon=True, edgecolor="black",
-        handlelength=1.3, columnspacing=1.6, labelspacing=0.5, borderpad=0.6,
+        ncol=2, fontsize=10, frameon=True, edgecolor="black",
+        handlelength=1.6, handleheight=1.8, columnspacing=1.3,
+        handletextpad=0.6, labelspacing=0.55, borderpad=0.55,
     )
 
     # Fixed margins instead of a tight crop: cropping would trim unequal amounts
-    # off the two axes and the page would no longer be square.
-    fig.subplots_adjust(left=0.165, right=0.945, bottom=0.115, top=0.965)
+    # off the two axes and the page would no longer be square. The margins are
+    # sized to the y-axis label and the last x tick label only, so the plot gets
+    # the rest of the square page's width.
+    fig.subplots_adjust(left=0.14, right=0.955, bottom=0.115, top=0.965)
     save(fig, out, tight=False)
     print(
         f"caption hint: dot = one task (n={note} per configuration and pair) · "

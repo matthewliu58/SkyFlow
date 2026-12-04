@@ -1,14 +1,16 @@
-"""Figure 3: fairness and throughput move together, they are not a trade-off.
+"""Figure 3: SkyFlow's fairness and throughput move together.
 
 X is the experiment timeline. The background bands are the input-load tiers
 (30% -> 50% -> 70% -> 90% of the offered load), separated by dashed vertical
 lines. Left axis: Jain index. Right axis: aggregate throughput.
 
-SkyFlow and Throughput-Optimal each get two curves: Jain as a solid line with
-circle markers, throughput as a dashed line with square markers. The reading the
-figure has to support: SkyFlow's two curves rise and saturate together, while
-Throughput-Optimal's Jain rolls over as the load grows — its extra throughput is
-paid for in fairness.
+Only SkyFlow is drawn here: the figure is not a comparison, it shows that this
+one configuration's two curves rise and settle together as the load grows, i.e.
+that its fairness is not bought with throughput. How the baselines behave under
+the same ramp is argued in the text instead of being drawn twice.
+
+SkyFlow gets two curves: Jain as a solid line with circle markers, throughput as
+a dashed line with square markers.
 
 Data: long CSV with ``scheme,tier,time_s,jain,throughput_gbps``.
 
@@ -33,7 +35,9 @@ import numpy as np
 from matplotlib.transforms import blended_transform_factory
 
 from figure_style import (
+    BAND,
     CONFIG_COLORS,
+    DIVIDER,
     INK,
     MUTED,
     apply_style,
@@ -41,9 +45,10 @@ from figure_style import (
     save,
 )
 
-# Only two configurations are compared here: Cost-Optimal is a cost baseline,
-# its Jain curve would add a third story to a figure that asks one question.
-SCHEMES = ["Throughput-Optimal", "SkyFlow"]
+# Only SkyFlow: the figure answers one question (does its fairness hold as the
+# load grows), so a baseline series would only invite a comparison the caption
+# does not make.
+SCHEMES = ["SkyFlow"]
 
 TIERS = [30, 50, 70, 90]
 
@@ -108,9 +113,11 @@ def write_demo(path: Path, tier_seconds: int, sample_interval: int, seed: int) -
     print(f"wrote demo data -> {path} ({rows} rows, {per_tier} samples per tier)")
 
 
-def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, tier_seconds: int, jain_lim: tuple[float, float] | None) -> None:
+def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, tier_seconds: int, jain_lim: tuple[float, float] | None, size: float) -> None:
     apply_style()
-    fig, ax = plt.subplots(figsize=(7.4, 4.3))
+    # Square canvas like the other exp2 figures; fixed margins instead of a tight
+    # crop keep the page exactly size x size.
+    fig, ax = plt.subplots(figsize=(size, size))
     ax2 = ax.twinx()
 
     # Tier bands come first so every curve sits on top of the shading. Only the
@@ -123,7 +130,7 @@ def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, t
         if not times:
             continue
         left, right = min(times), max(times)
-        ax.axvspan(left, right, color="#4D4D4D", alpha=0.055 if idx % 2 == 0 else 0.015, zorder=0)
+        ax.axvspan(left, right, color=BAND, alpha=1.0 if idx % 2 == 0 else 0.0, zorder=0)
         ax.text(
             (left + right) / 2, 1.015, f"{tier:g}%", transform=band_transform,
             ha="center", va="bottom", fontsize=10, color=MUTED,
@@ -143,16 +150,16 @@ def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, t
         # quantities stay separable in grayscale, and the axis is named in the
         # legend instead of relying on the reader noticing which side is which.
         h_jain, = ax.plot(
-            times, jain, color=color, linestyle="-", linewidth=1.6,
-            marker="o", markersize=4.8, markerfacecolor=color,
+            times, jain, color=color, linestyle="-", linewidth=1.35,
+            marker="o", markersize=4.2, markerfacecolor=color,
             markeredgecolor="white", markeredgewidth=0.7, zorder=6,
-            label=f"{scheme} · Jain (left)",
+            label="Jain fairness index (left)",
         )
         h_thr, = ax2.plot(
-            times, thr, color=color, linestyle="--", linewidth=1.5,
-            marker="s", markersize=4.4, markerfacecolor="white",
-            markeredgecolor=color, markeredgewidth=1.0, zorder=5,
-            label=f"{scheme} · throughput (right)",
+            times, thr, color=color, linestyle="--", linewidth=1.25,
+            marker="s", markersize=3.9, markerfacecolor="white",
+            markeredgecolor=color, markeredgewidth=0.9, zorder=5,
+            label="Aggregate throughput (right)",
         )
         handles += [h_jain, h_thr]
 
@@ -160,7 +167,7 @@ def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, t
     for prev_tier in tiers[:-1]:
         prev_times = [t for rows in series.values() for t, tier, _, _ in rows if tier == prev_tier]
         if prev_times:
-            ax.axvline(max(prev_times), color="#8C8C8C", linestyle=(0, (4, 3)), linewidth=0.9, zorder=2)
+            ax.axvline(max(prev_times), color=DIVIDER, linestyle=(0, (4, 3)), linewidth=0.9, zorder=2)
 
     if jain_lim:
         ax.set_ylim(*jain_lim)
@@ -178,12 +185,17 @@ def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, t
     ax2.spines["right"].set_linewidth(0.9)
     ax2.spines["right"].set_color(INK)
 
+    # Two entries only, so the legend sits in the one empty corner (the bottom
+    # band, under the rising throughput curve) instead of below the axes.
     ax.legend(
-        handles=handles, loc="upper center", bbox_to_anchor=(0.5, -0.16),
-        ncol=2, title="solid + circle = fairness · dashed + square = throughput",
-        title_fontsize=9.5, fontsize=10, borderaxespad=0.2,
+        handles=handles, loc="lower left", ncol=1, fontsize=10,
+        borderaxespad=0.9, handlelength=2.2, labelspacing=0.6, borderpad=0.6,
     )
-    save(fig, out)
+    # The page stays square, but the axes takes as much of that width as the two
+    # rotated axis labels allow: both margins are sized to the label plus tick
+    # numbers only, so the timeline gets the rest of the width.
+    fig.subplots_adjust(left=0.145, right=0.868, bottom=0.105, top=0.955)
+    save(fig, out, tight=False)
     print(
         f"caption hint: tiers switch every {tier_seconds} s · "
         f"Jain on the left axis, throughput on the right · "
@@ -200,6 +212,7 @@ def main() -> None:
     parser.add_argument("--tier-seconds", type=int, default=120, help="duration of one input-load tier in seconds")
     parser.add_argument("--sample-interval", type=int, default=10, help="seconds between plotted samples")
     parser.add_argument("--jain-lim", type=float, nargs=2, metavar=("LOW", "HIGH"), help="explicit left-axis limits")
+    parser.add_argument("--size", type=float, default=5.6, help="edge length of the square canvas in inches")
     parser.add_argument("--seed", type=int, default=7, help="demo-data seed; fixed for reproducibility")
     parser.add_argument("--write-demo", type=Path, help="emit a synthetic CSV instead of plotting")
     args = parser.parse_args()
@@ -214,7 +227,7 @@ def main() -> None:
     if not series:
         parser.error(f"no rows parsed from {args.data}")
     jain_lim = tuple(args.jain_lim) if args.jain_lim else None
-    draw(series, args.out, args.tier_seconds, jain_lim)
+    draw(series, args.out, args.tier_seconds, jain_lim, args.size)
 
 
 if __name__ == "__main__":

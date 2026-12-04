@@ -188,8 +188,11 @@ def draw(font_size: int, size: float, out: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--font-size", type=int, default=13, help="node label size in points")
-    parser.add_argument("--size", type=float, default=6.4, help="edge length of the square canvas in inches")
+    # Same page size as the three result figures, so all four panels in the
+    # paper share one frame size. The label size is scaled with the canvas
+    # (13 pt at 6.4 in) to keep the same text-to-page ratio.
+    parser.add_argument("--font-size", type=int, default=11, help="node label size in points")
+    parser.add_argument("--size", type=float, default=5.6, help="edge length of the square canvas in inches")
     parser.add_argument("--out", default="output/topology", help="output path without extension")
     args = parser.parse_args()
     draw(args.font_size, args.size, args.out)

@@ -41,7 +41,8 @@ looks lopsided next to a text block. Three ways out, and why only one is used:
 Because everything is placed in one unit square (`REGIONS`, `NODES`,
 `CROSS_LINKS`), the figure size only controls the output size, never the
 geometry: `--size 6.4` and `--size 9` produce the same layout at different
-resolutions.
+resolutions. The defaults are 5.6 in with 11 pt labels so that all four figures
+share one page size.
 
 ## Result figures (section 6.2)
 
@@ -51,12 +52,15 @@ Three scripts, one per claim, all comparing the same three configurations:
 | --- | --- | --- | --- |
 | `throughput_cost.py` | `output/throughput-cost.{png,pdf}` | Fig. 1 | One vertical strip per (transfer pair, configuration) at that path's fixed unit price: x = cost per GB, y = throughput of each task. Colour = configuration, marker shape = pair (◇ = Asia→Europe, △ = North America→Europe; the filled pentagons in the legend are colour keys only). Does SkyFlow buy the baseline throughput at near-baseline cost? |
 | `stability.py` | `output/stability.{png,pdf}` | Fig. 2 | One axes, two boxes per configuration: solid = queue-backlog variance (the effect), hatched = node-bandwidth variance (the control that rules out a calmer network). Both are Gbps², so they share one axis instead of two panels |
-| `fairness_throughput.py` | `output/fairness-throughput.{png,pdf}` | Fig. 3 | Dual axis over the increasing input-load tiers: Jain (solid, circles) against aggregated throughput (dashed, squares) |
+| `fairness_throughput.py` | `output/fairness-throughput.{png,pdf}` | Fig. 3 | SkyFlow only, dual axis over the increasing input-load tiers: Jain (solid, circles) against aggregated throughput (dashed, squares). The figure is not a comparison — it shows one configuration's two curves rising together |
 
 `figure_style.py` holds the shared palette, so a configuration keeps one colour
 and one marker across all three figures (blue = Throughput-Optimal, orange =
-Cost-Optimal, red = SkyFlow). The topology figure does not import it: it encodes
-storage-vs-proxy, not configurations.
+Cost-Optimal, red = SkyFlow), and it also owns the neutral ramp everything else
+uses: `INK` for text and frames, `GRID`/`DIVIDER` for structure lines, `BAND` for
+the load-tier shading, and `BOX_ALPHA` so a large filled box and a single marker
+carry the same apparent weight. The topology figure does not import it: it
+encodes storage-vs-proxy, not configurations, so it stays grey/white.
 
 Fig. 1 keeps the x coordinate fixed within a pair/configuration: the forwarding
 cost per GB is the unit price of the path the configuration chose, not something
@@ -106,7 +110,7 @@ apart from the data:
 | --- | --- |
 | `throughput_cost.py` | that the unit price per pair/configuration comes from the path (not from task variance), dot = one task, whisker = SD of throughput |
 | `stability.py` | run duration, sampling interval, variance window, samples per box (`--duration`, `--interval`, `--window`, `--runs`) and what solid vs hatched means; add `--logy` if the variances span decades |
-| `fairness_throughput.py` | tier length (`--tier-seconds`), line-style key, and the note that SkyFlow's Jain spread stays narrow across tiers |
+| `fairness_throughput.py` | tier length (`--tier-seconds`) and the line-style key (solid = Jain on the left axis, dashed = throughput on the right) |
 
 ## Layout
 
@@ -139,8 +143,8 @@ python3 -m venv .venv
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--size` | `6.4` | Edge length of the square canvas in inches; the PDF page is exactly `size x size` |
-| `--font-size` | `13` | Node label size in points; region titles use `font_size + 2` |
+| `--size` | `5.6` | Edge length of the square canvas in inches; the PDF page is exactly `size x size` |
+| `--font-size` | `11` | Node label size in points; region titles use `font_size + 2` |
 | `--out` | `output/topology` | Output path without extension; both `.png` and `.pdf` are written |
 
 ## Editing the geometry

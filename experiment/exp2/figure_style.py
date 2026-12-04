@@ -40,6 +40,17 @@ CONFIG_MARKERS = {"Throughput-Optimal": "s", "Cost-Optimal": "^", "SkyFlow": "o"
 INK = "#1A1A1A"
 GRID = "#BBBBBB"
 MUTED = "#6E6E6E"
+# Neutrals for the things that are structure rather than data: the tier bands in
+# the fairness figure and the lines that separate them. They are deliberately
+# close to the grid grey and far from any of the three configuration colours, so
+# the background never competes with a series.
+BAND = "#F7F7F7"
+DIVIDER = "#9A9A9A"
+# Large filled areas (box plots) hold much more colour than a marker does, so
+# they are drawn at reduced opacity to keep the same apparent weight as the
+# markers in the throughput-cost figure. The hatched control box sits lower
+# still, because the hatch already carries information.
+BOX_ALPHA = {"solid": 0.60, "hatched": 0.34}
 DPI = 300
 
 

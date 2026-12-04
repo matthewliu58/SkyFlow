@@ -44,6 +44,7 @@ import numpy as np
 from matplotlib.patches import Patch
 
 from figure_style import (
+    BOX_ALPHA,
     CONFIGS,
     CONFIG_COLORS,
     INK,
@@ -84,6 +85,14 @@ METRIC_LABELS = {
 GROUP_STEP = 1.0     # distance between configuration centres
 BOX_OFFSET = 0.19    # half-distance between the two boxes of one configuration
 BOX_WIDTH = 0.30
+
+# Bold tick labels at 9.5 pt: the two long names do not fit side by side on one
+# line under a single axis, so they break at the hyphen and stay full length.
+TICK_LABELS = {
+    "Throughput-Optimal": "Throughput-\nOptimal",
+    "Cost-Optimal": "Cost-\nOptimal",
+    "SkyFlow": "SkyFlow",
+}
 
 
 def load_samples(path: Path) -> dict[str, dict[str, list[float]]]:
@@ -149,11 +158,11 @@ def draw_grouped_box(
             patch.set_facecolor(CONFIG_COLORS[cfg])
             if solid:
                 # The effect: solid, full-strength colour.
-                patch.set_alpha(0.55)
+                patch.set_alpha(BOX_ALPHA["solid"])
             else:
                 # The control: lighter fill under a hatch, so it is visibly the
                 # reference rather than a second equally loud measurement.
-                patch.set_alpha(0.30)
+                patch.set_alpha(BOX_ALPHA["hatched"])
                 patch.set_hatch("////")
 
             # Every sample is drawn under its box: with 300 samples the tails
@@ -162,15 +171,20 @@ def draw_grouped_box(
             # the coloured box next to it.
             jitter = rng.uniform(-BOX_WIDTH * 0.32, BOX_WIDTH * 0.32, len(values))
             ax.scatter(
-                np.full(len(values), pos) + jitter, values, s=7,
-                color=CONFIG_COLORS[cfg], alpha=0.22, linewidths=0, zorder=1,
+                np.full(len(values), pos) + jitter, values, s=6,
+                color=CONFIG_COLORS[cfg], alpha=0.18, linewidths=0, zorder=1,
             )
 
     ax.set_xticks([i * GROUP_STEP for i in range(len(CONFIGS))])
-    # Three long configuration names under one axis: smaller type so the
-    # neighbouring tick labels do not run into each other.
-    ax.set_xticklabels(CONFIGS, fontsize=10)
-    ax.set_xlim(-0.55, (len(CONFIGS) - 1) * GROUP_STEP + 0.55)
+    # Bold so the configuration names carry the same weight as the axis titles;
+    # the two long names are broken over two lines in TICK_LABELS.
+    ax.set_xticklabels(
+        [TICK_LABELS.get(cfg, cfg) for cfg in CONFIGS],
+        fontsize=9.5, fontweight="bold",
+    )
+    # Extra side margin: bold names are wider, and the outermost boxes need
+    # breathing room from the frame.
+    ax.set_xlim(-0.62, (len(CONFIGS) - 1) * GROUP_STEP + 0.62)
     ax.set_ylabel("Variance (Gbps$^2$)")
     if logy:
         ax.set_yscale("log")
@@ -215,8 +229,9 @@ def draw(
     )
 
     # Fixed margins instead of a tight crop: cropping would trim unequal amounts
-    # off the two axes and the page would no longer be square.
-    fig.subplots_adjust(left=0.165, right=0.945, bottom=0.10, top=0.965)
+    # off the two axes and the page would no longer be square. The page is square,
+    # so the axes gets as much of that width as the single left-hand label needs.
+    fig.subplots_adjust(left=0.135, right=0.975, bottom=0.10, top=0.965)
     save(fig, out, tight=False)
 
     n_samples = max((len(v) for cfg in samples.values() for v in cfg.values()), default=0)
