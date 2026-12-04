@@ -1,10 +1,10 @@
-"""Square topology figure: two source regions feed one Europe region.
+"""Landscape topology figure: two source regions feed one Europe region.
 
 The sketch this replaces is about 2:1, which leaves half of a page column empty.
-Nothing is stretched or padded here -- the three regions are re-flowed into two
-bands instead: the two source regions sit side by side on top and Europe takes
-the band underneath, so the canvas is square from the start and every box keeps
-its natural proportions.
+The three regions are re-flowed into two bands: the two source regions sit side
+by side on top and Europe takes the band underneath, so the drawing fills a
+landscape page in both directions instead of leaving a white strip beside it. The
+page size matches the three result figures (6.4 x 4.8 in).
 
 Run:  python topology.py          # writes output/topology.{png,pdf}
 """
@@ -101,12 +101,15 @@ CROSS_LINKS = [
 ]
 
 
-def draw(font_size: int, size: float, out: str) -> None:
-    fig = plt.figure(figsize=(size, size))
+def draw(font_size: int, width: float, height: float, out: str) -> None:
+    fig = plt.figure(figsize=(width, height))
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, 1)
     ax.set_ylim(0, 1)
-    ax.set_aspect("equal")
+    # "auto" instead of "equal": the layout is expressed in one unit square, and
+    # on a landscape page it stretches with the page rather than shrinking to a
+    # centred square with dead bands left and right.
+    ax.set_aspect("auto")
     ax.axis("off")
 
     for title, (x0, y0, w, h) in REGIONS.items():
@@ -192,10 +195,11 @@ def main() -> None:
     # paper share one frame size. The label size is scaled with the canvas
     # (13 pt at 6.4 in) to keep the same text-to-page ratio.
     parser.add_argument("--font-size", type=int, default=11, help="node label size in points")
-    parser.add_argument("--size", type=float, default=5.6, help="edge length of the square canvas in inches")
+    parser.add_argument("--width", type=float, default=6.4, help="canvas width in inches")
+    parser.add_argument("--height", type=float, default=4.8, help="canvas height in inches")
     parser.add_argument("--out", default="output/topology", help="output path without extension")
     args = parser.parse_args()
-    draw(args.font_size, args.size, args.out)
+    draw(args.font_size, args.width, args.height, args.out)
 
 
 if __name__ == "__main__":

@@ -120,11 +120,11 @@ def write_demo(path: Path, tier_seconds: int, sample_interval: int, seed: int) -
     print(f"wrote demo data -> {path} ({rows} rows, {per_tier} samples per tier)")
 
 
-def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, tier_seconds: int, jain_lim: tuple[float, float] | None, size: float) -> None:
+def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, tier_seconds: int, jain_lim: tuple[float, float] | None, width: float, height: float) -> None:
     apply_style()
-    # Square canvas like the other exp2 figures; fixed margins instead of a tight
-    # crop keep the page exactly size x size.
-    fig, ax = plt.subplots(figsize=(size, size))
+    # Landscape canvas like the other exp2 figures; fixed margins instead of a
+    # tight crop keep the page exactly width x height.
+    fig, ax = plt.subplots(figsize=(width, height))
     ax2 = ax.twinx()
 
     # Tier bands come first so every curve sits on top of the shading. Only the
@@ -199,10 +199,9 @@ def draw(series: dict[str, list[tuple[float, float, float, float]]], out: str, t
         handles=handles, loc="lower left", ncol=1, fontsize=10,
         borderaxespad=0.9, handlelength=2.2, labelspacing=0.6, borderpad=0.6,
     )
-    # The page stays square, but the axes takes as much of that width as the two
-    # rotated axis labels allow: both margins are sized to the label plus tick
-    # numbers only, so the timeline gets the rest of the width.
-    fig.subplots_adjust(left=0.145, right=0.868, bottom=0.105, top=0.955)
+    # Fixed margins sized to the two rotated axis labels and the tick numbers, so
+    # the timeline gets the rest of the (landscape) page.
+    fig.subplots_adjust(left=0.145, right=0.875, bottom=0.135, top=0.925)
     save(fig, out, tight=False)
     print(
         f"caption hint: tiers switch every {tier_seconds} s · "
@@ -220,7 +219,8 @@ def main() -> None:
     parser.add_argument("--tier-seconds", type=int, default=120, help="duration of one input-load tier in seconds")
     parser.add_argument("--sample-interval", type=int, default=10, help="seconds between plotted samples")
     parser.add_argument("--jain-lim", type=float, nargs=2, metavar=("LOW", "HIGH"), help="explicit left-axis limits")
-    parser.add_argument("--size", type=float, default=5.6, help="edge length of the square canvas in inches")
+    parser.add_argument("--width", type=float, default=6.4, help="canvas width in inches")
+    parser.add_argument("--height", type=float, default=4.8, help="canvas height in inches")
     parser.add_argument("--seed", type=int, default=7, help="demo-data seed; fixed for reproducibility")
     parser.add_argument("--write-demo", type=Path, help="emit a synthetic CSV instead of plotting")
     args = parser.parse_args()
@@ -235,7 +235,7 @@ def main() -> None:
     if not series:
         parser.error(f"no rows parsed from {args.data}")
     jain_lim = tuple(args.jain_lim) if args.jain_lim else None
-    draw(series, args.out, args.tier_seconds, jain_lim, args.size)
+    draw(series, args.out, args.tier_seconds, jain_lim, args.width, args.height)
 
 
 if __name__ == "__main__":

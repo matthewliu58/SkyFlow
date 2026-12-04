@@ -170,13 +170,14 @@ def draw(
     tasks: dict[str, dict[str, list[tuple[float, float, float]]]],
     out: str,
     note: str,
-    size: float,
+    width: float,
+    height: float,
 ) -> None:
     apply_style()
     links = link_order(tasks)
-    # Square canvas, like the topology figure: the paper places these side by
-    # side, and a square page keeps the two on one baseline.
-    fig, ax = plt.subplots(figsize=(size, size))
+    # Landscape canvas, like the other exp2 figures: one page size for all four
+    # so the paper can place any of them on the same column width.
+    fig, ax = plt.subplots(figsize=(width, height))
     jitter_rng = np.random.default_rng(JITTER_SEED)
 
     x_max = 0.0
@@ -269,10 +270,10 @@ def draw(
     )
 
     # Fixed margins instead of a tight crop: cropping would trim unequal amounts
-    # off the two axes and the page would no longer be square. The margins are
-    # sized to the y-axis label and the last x tick label only, so the plot gets
-    # the rest of the square page's width.
-    fig.subplots_adjust(left=0.14, right=0.955, bottom=0.115, top=0.965)
+    # off the two axes and the page would no longer be width x height. The margins
+    # are sized to the y-axis label and the last x tick label only, so the plot
+    # gets the rest of the page's width.
+    fig.subplots_adjust(left=0.115, right=0.965, bottom=0.165, top=0.94)
     save(fig, out, tight=False)
     print(
         f"caption hint: dot = one task (n={note} per configuration and pair) · "
@@ -288,7 +289,8 @@ def main() -> None:
     parser.add_argument("--data", type=Path, help="CSV: link,config,task_id,task_size_gb,cost_per_gb_usd,throughput_gbps")
     parser.add_argument("--out", default="output/throughput-cost", help="output path without extension")
     parser.add_argument("--note", default="20", help="task count per configuration and pair, quoted in the caption hint")
-    parser.add_argument("--size", type=float, default=5.6, help="edge length of the square canvas in inches")
+    parser.add_argument("--width", type=float, default=6.4, help="canvas width in inches")
+    parser.add_argument("--height", type=float, default=4.8, help="canvas height in inches")
     parser.add_argument("--seed", type=int, default=7, help="demo-data seed; fixed for reproducibility")
     parser.add_argument("--write-demo", type=Path, help="emit a synthetic CSV instead of plotting")
     parser.add_argument("--demo-tasks", type=int, default=20, help="tasks per configuration and pair for --write-demo")
@@ -303,7 +305,7 @@ def main() -> None:
     tasks = load_tasks(args.data)
     if not tasks:
         parser.error(f"no rows parsed from {args.data}")
-    draw(tasks, args.out, args.note, args.size)
+    draw(tasks, args.out, args.note, args.width, args.height)
 
 
 if __name__ == "__main__":

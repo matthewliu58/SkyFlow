@@ -201,10 +201,11 @@ def draw(
     window: int,
     logy: bool,
     seed: int,
-    size: float,
+    width: float,
+    height: float,
 ) -> None:
     apply_style()
-    fig, ax = plt.subplots(figsize=(size, size))
+    fig, ax = plt.subplots(figsize=(width, height))
     draw_grouped_box(ax, samples, logy, seed)
 
     top = max((v for metric in samples.values() for cfg in metric.values() for v in cfg), default=1.0)
@@ -229,9 +230,9 @@ def draw(
     )
 
     # Fixed margins instead of a tight crop: cropping would trim unequal amounts
-    # off the two axes and the page would no longer be square. The page is square,
-    # so the axes gets as much of that width as the single left-hand label needs.
-    fig.subplots_adjust(left=0.135, right=0.975, bottom=0.10, top=0.965)
+    # off the axes and the page would no longer be width x height. Both margins
+    # are sized to the single left-hand label plus the tick numbers.
+    fig.subplots_adjust(left=0.12, right=0.975, bottom=0.13, top=0.955)
     save(fig, out, tight=False)
 
     n_samples = max((len(v) for cfg in samples.values() for v in cfg.values()), default=0)
@@ -254,7 +255,8 @@ def main() -> None:
     parser.add_argument("--window", type=int, default=10, help="variance window in seconds")
     parser.add_argument("--runs", type=int, default=5, help="repetitions pooled into one box")
     parser.add_argument("--logy", action="store_true", help="log-scale the variance axis")
-    parser.add_argument("--size", type=float, default=5.6, help="edge length of the square canvas in inches")
+    parser.add_argument("--width", type=float, default=6.4, help="canvas width in inches")
+    parser.add_argument("--height", type=float, default=4.8, help="canvas height in inches")
     parser.add_argument("--seed", type=int, default=7, help="demo-data and jitter seed")
     parser.add_argument("--write-demo", type=Path, help="emit a synthetic CSV instead of plotting")
     args = parser.parse_args()
@@ -269,7 +271,7 @@ def main() -> None:
     samples = load_samples(args.data)
     if not samples:
         parser.error(f"no rows parsed from {args.data}")
-    draw(samples, args.out, args.duration, args.interval, args.window, args.logy, args.seed, args.size)
+    draw(samples, args.out, args.duration, args.interval, args.window, args.logy, args.seed, args.width, args.height)
 
 
 if __name__ == "__main__":

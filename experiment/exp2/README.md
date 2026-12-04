@@ -27,22 +27,21 @@ storage/proxy distinction, and they collapse into three similar greys in a
 grayscale print anyway. The grey fill is the one encoding that survives that
 conversion, so the figure reads the same in colour and in black and white.
 
-## Why the canvas is square
+## One page size for all four figures
 
-The hand-drawn sketch is roughly 2:1, which leaves half a page column empty and
-looks lopsided next to a text block. Three ways out, and why only one is used:
+All four figures are landscape, 6.4 x 4.8 in (`--width`, `--height`), so the
+paper can put any of them on the same column width and they share one baseline.
 
-| Approach | Effect |
-| --- | --- |
-| Pad the 2:1 drawing onto a square canvas | The page is square but the diagram still occupies a thin horizontal strip; the whiteness just moves inside the figure |
-| Scale the drawing non-uniformly | Boxes become rectangles with different aspect ratios and the text stretches |
-| **Re-flow into two bands** (used here) | Two source regions share the top band, Europe takes the bottom band; the flow is still left-to-right plus top-to-bottom, and the canvas is square without any padding |
+For the topology this means the sketch is re-flowed rather than padded. It is
+roughly 2:1 on paper, and padding that onto a wider page would only move the
+empty space inside the figure, so instead two source regions share the top band
+and Europe takes the bottom band — the drawing fills the page in both directions.
 
-Because everything is placed in one unit square (`REGIONS`, `NODES`,
-`CROSS_LINKS`), the figure size only controls the output size, never the
-geometry: `--size 6.4` and `--size 9` produce the same layout at different
-resolutions. The defaults are 5.6 in with 11 pt labels so that all four figures
-share one page size.
+Everything is placed in one unit square (`REGIONS`, `NODES`, `CROSS_LINKS`) and
+the axes uses `aspect="auto"`, so the canvas size stretches the layout with the
+page instead of shrinking it to a centred square with dead bands left and right:
+`--width 4 --height 3` and `--width 8 --height 6` produce the same drawing at
+different resolutions. 11 pt labels keep the text-to-page ratio at 6.4 in.
 
 ## Result figures (section 6.2)
 
@@ -70,10 +69,11 @@ the large marker is their mean and the whisker their standard deviation. The
 horizontal jitter is cosmetic — it separates overlapping dots and must not be
 read as price variance. Colour carries the configuration, marker shape the pair.
 
-Fig. 1 is drawn on a square canvas (`--size`, default 5.6 in) and saved without
+Fig. 1 is drawn at 6.4 x 4.8 in (`--width`, `--height`) and saved without
 `bbox_inches="tight"`: a tight crop would trim unequal margins off the four sides
-and the page would stop being square. The two figures are meant to sit side by
-side in the paper, so they share the same shape as the topology figure.
+and the page would no longer be the size the other three figures share. The
+margins are sized to the y-axis label and the last x tick only, so the plot takes
+the rest of the width.
 
 Every script is data-driven and can emit a synthetic CSV with the same schema,
 which is how `data/` is populated today. The numbers in the synthetic data
@@ -137,13 +137,13 @@ python3 -m venv .venv
 # Writes output/topology.png (300 dpi) and output/topology.pdf
 .venv/bin/python topology.py
 
-# Square canvas, edge length in inches
-.venv/bin/python topology.py --size 4.5 --font-size 10
+# Landscape canvas, size in inches
+.venv/bin/python topology.py --width 5 --height 3.75 --font-size 10
 ```
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--size` | `5.6` | Edge length of the square canvas in inches; the PDF page is exactly `size x size` |
+| `--width`, `--height` | `6.4`, `4.8` | Canvas size in inches; the PDF page is exactly `width x height` |
 | `--font-size` | `11` | Node label size in points; region titles use `font_size + 2` |
 | `--out` | `output/topology` | Output path without extension; both `.png` and `.pdf` are written |
 
