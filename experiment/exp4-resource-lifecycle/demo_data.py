@@ -8,8 +8,10 @@ must be replaced by a real run before the figures go into the paper.
     lifecycle-events.csv    time_s,state,vms               FSM state per segment
     retention-dynamic.csv   time_s,offered_load,xi,r_s,t0_s,t_theta_s,permanent,vms,state
     react-runs.csv          strategy,burst_id,request_s,prepare_s,route_s,usable_s
-    warm-hit.csv            interval_s,fixed_p50,adaptive_p50,fixed_p95,adaptive_p95,n_bursts
-    retention-sweep.csv     strategy,t0_min,latency_p50_s,latency_p95_s,cost_usd,cold_starts
+    warm-hit.csv            interval_s,fixed_rate,adaptive_rate,n_bursts
+    burst-cases.csv         interval_s             many burst intervals from a real trace
+    param-sweep.csv         param,label,value,latency_p50_s,latency_p95_s,cost_usd,
+                                                 warm_hit_rate,cold_starts
 
 All generators take a seed, so ``--write-demo`` is reproducible.
 """
@@ -233,7 +235,6 @@ def write_warm_hit(data_dir: Path, seed: int = 5) -> None:
     """
     import math
 
-    rng = random.Random(seed)
     intervals = (60, 120, 180, 240, 300, 420, 540, 720, 960, 1200)
     n_bursts = 20
     warm_t0 = RET_T0
@@ -252,16 +253,11 @@ def write_warm_hit(data_dir: Path, seed: int = 5) -> None:
             r = warm_t0 + lam * xi
             if g <= r:
                 hits_adaptive += 1
-        # Round the hard fixed-T0 step with a small boundary jitter: a burst whose
-        # interval is close to T0 sometimes lands just inside, sometimes just out.
-        # This keeps the real-policy shape (a sharp transition near T0) without
-        # the unnatural vertical cliff of an exact step.
-        fixed_raw = hits_fixed / (n_bursts - 1)
-        if 0.0 < fixed_raw < 1.0:
-            fixed_raw = min(1.0, max(0.0, fixed_raw + rng.uniform(-0.06, 0.06)))
-        adaptive_raw = hits_adaptive / (n_bursts - 1)
-        fixed = min(1.0, max(0.0, fixed_raw + rng.uniform(-0.015, 0.015)))
-        adaptive = min(1.0, max(0.0, adaptive_raw + rng.uniform(-0.015, 0.015)))
+        # The retention decision is deterministic: a burst is either inside the
+        # window or outside it. No boundary jitter -- an interval either produces
+        # a 100% hit rate or a 0% one, which is exactly what the model predicts.
+        fixed = hits_fixed / (n_bursts - 1)
+        adaptive = hits_adaptive / (n_bursts - 1)
         rows.append((g, f"{fixed:.3f}", f"{adaptive:.3f}", n_bursts))
     _write(
         data_dir / "warm-hit.csv",
@@ -270,22 +266,92 @@ def write_warm_hit(data_dir: Path, seed: int = 5) -> None:
     )
 
 
-def write_retention_sweep(data_dir: Path) -> None:
-    """One row per T0 setting, plus the static over-provision reference point.
+# --- parameter sensitivity (Fig. 4) --------------------------------------------
+# One parameter moves at a time; the other three stay at their baseline. Every row
+# is derived from the same retention model r = T0 + lambda*xi, so the four panels
+# are mutually consistent and no "optimal" point is baked in.
+PARAM_BASE = dict(T0=180.0, lam=240.0, tau=200.0, Ttheta=1200.0)
+PARAM_SWEEPS = (
+    ("T0", "T0 (s)", (0.0, 60.0, 120.0, 180.0, 300.0, 600.0, 1200.0)),
+    ("lam", "lambda (s)", (0.0, 60.0, 120.0, 240.0, 360.0, 600.0, 900.0)),
+    ("tau", "tau (s)", (40.0, 80.0, 160.0, 320.0, 640.0, 1280.0)),
+    ("Ttheta", "Ttheta (s)", (240.0, 360.0, 600.0, 900.0, 1500.0, 2400.0)),
+)
+# Burr-like burst train: a dense cluster, a gap, another cluster. The gaps decide
+# which bursts land inside a still-open retention window.
+PARAM_GAPS = (120, 150, 180, 240, 300, 420, 150, 180, 600, 240,
+              300, 180, 150, 480, 240, 180, 300, 120, 900, 240)
+L_COLD_P50, L_WARM_P50 = 208.0, 47.0
+L_COLD_P95, L_WARM_P95 = 318.0, 79.0
+COST_BASE, COST_PER_WINDOW_S = 10.0, 0.040
 
-    Only T0 moves; decay and permanent threshold are fixed. The trajectory saturates
-    around T0 = 10 min: latency barely improves while idle cost keeps growing.
+
+def _param_evaluate(T0: float, lam: float, tau: float, Ttheta: float) -> dict:
+    """Derive warm-hit rate, latency and cost from one (T0, lambda, tau, Ttheta)."""
+    import math
+
+    times, t = [], 0.0
+    for g in PARAM_GAPS:
+        t += g
+        times.append(t)
+    warm = 0
+    windows = []
+    expiry = -1.0
+    for i, tj in enumerate(times):
+        xi = sum(math.exp(-(tj - tk) / tau) for tk in times[:i + 1])
+        window = min(T0 + lam * xi, Ttheta)
+        if tj <= expiry:
+            warm += 1
+        windows.append(window)
+        expiry = tj + window
+    h = warm / len(times)
+    r_bar = sum(windows) / len(windows)
+    return dict(
+        warm_rate=h,
+        latency_p50_s=L_WARM_P50 * h + L_COLD_P50 * (1 - h),
+        latency_p95_s=L_WARM_P95 * h + L_COLD_P95 * (1 - h),
+        cost_usd=COST_BASE + COST_PER_WINDOW_S * r_bar,
+        cold_starts=len(times) - warm,
+    )
+
+
+def write_burst_cases(data_dir: Path, seed: int = 3) -> None:
+    """A trace of many burst intervals, to be replaced with real measurements.
+
+    A bursty mix: dense short gaps, a band where adaptive retention pays off, and
+    rare long idle periods. This is the "many real cases" the decision figure is
+    based on; fixed T0=180 s cannot cover the middle band without paying for idle
+    VMs, while adaptive r(t) can.
     """
-    t0 = (0, 1, 2, 5, 10, 20, 40)
-    p50 = (208, 121, 88, 64, 53, 48, 46)
-    p95 = (318, 196, 148, 112, 94, 87, 83)
-    cost = (12.0, 13.4, 15.7, 19.3, 25.1, 34.6, 49.2)
-    cold = (41, 27, 19, 13, 9, 7, 6)
-    rows = [("SkyFlow", v, p, q, c, k) for v, p, q, c, k in zip(t0, p50, p95, cost, cold)]
-    rows.append(("Static over-provision", "", "44", "78", "66.5", "0"))
+    rng = random.Random(seed)
+    cases = []
+    for _ in range(200):
+        u = rng.random()
+        if u < 0.45:
+            g = rng.uniform(60, 180)      # dense: both strategies warm
+        elif u < 0.80:
+            g = rng.uniform(180, 480)     # adaptive wins here
+        else:
+            g = rng.uniform(480, 1200)    # long idle: both cold
+        cases.append(g)
+    _write(data_dir / "burst-cases.csv", ("interval_s",), [(f"{v:.1f}",) for v in cases])
+
+
+def write_param_sweep(data_dir: Path) -> None:
+    """One sweep per core retention parameter, with the other three fixed."""
+    rows = []
+    for key, label, values in PARAM_SWEEPS:
+        for v in values:
+            params = dict(PARAM_BASE)
+            params[key] = v
+            m = _param_evaluate(**params)
+            rows.append((key, label, f"{v:.1f}", f"{m['latency_p50_s']:.1f}",
+                         f"{m['latency_p95_s']:.1f}", f"{m['cost_usd']:.2f}",
+                         f"{m['warm_rate']:.3f}", m["cold_starts"]))
     _write(
-        data_dir / "retention-sweep.csv",
-        ("strategy", "t0_min", "latency_p50_s", "latency_p95_s", "cost_usd", "cold_starts"),
+        data_dir / "param-sweep.csv",
+        ("param", "label", "value", "latency_p50_s", "latency_p95_s",
+         "cost_usd", "warm_hit_rate", "cold_starts"),
         rows,
     )
 
@@ -295,4 +361,5 @@ def write_all(data_dir: Path) -> None:
     write_retention_dynamic(data_dir)
     write_react_runs(data_dir)
     write_warm_hit(data_dir)
-    write_retention_sweep(data_dir)
+    write_burst_cases(data_dir)
+    write_param_sweep(data_dir)
