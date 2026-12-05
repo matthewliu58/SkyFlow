@@ -48,16 +48,16 @@ STATE_COLORS = {
     "RELEASING": DIVIDER,
 }
 
-# React-latency phases, ordered from the trigger to the first forwarded task.
-# Cold start keeps a dedicated colour for ``bootstrap`` because that is the phase
-# dormant reuse deletes entirely.
-PHASES = ("detect", "provision", "bootstrap", "register", "usable")
+# React-latency phases: request resources -> prepare environment (copy files) ->
+# compute route (Envoy registration) -> usable (first task forwarded).
+# A started VM can serve immediately, so there is no separate "start" phase.
+# Cold start keeps a dedicated colour for ``prepare``, the phase dormant reuse skips.
+PHASES = ("request", "prepare", "route", "usable")
 PHASE_COLORS = {
-    "detect": "#B8B8B8",
-    "provision": "#C44E52",
-    "bootstrap": "#DD8452",
-    "register": "#8172B3",
-    "usable": "#64B5CD",
+    "request": "#C44E52",
+    "prepare": "#DD8452",
+    "route": "#64B5CD",
+    "usable": "#4C72B0",
 }
 
 

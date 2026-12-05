@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Fig. 2 - where the react latency goes, cold start vs dormant reuse.
 
-Horizontal stacked bars, one row per strategy and percentile. The phases are ordered
-from the trigger to the first forwarded task, so the reader can see that dormant reuse
-does not merely shave a few seconds off provisioning: it deletes the whole bootstrap
-phase and turns the cold start into a wake-up.
+Horizontal stacked bars, one row per strategy and percentile. The four phases are
+request resources -> prepare environment (copy files) -> compute route (Envoy
+registration) -> usable. A started VM can serve immediately, so there is no separate
+"start" phase. Dormant reuse still requests, routes and serves; what it skips is
+copying files into a fresh VM, so the cold start turns into a wake-up.
 
     python react_breakdown.py --write-demo
     python react_breakdown.py
@@ -25,6 +26,13 @@ import figure_style as fs
 STRATEGIES = ("Cold start", "Dormant reuse")
 ROW_LABELS = ("P50", "P95")
 MIN_LABEL_WIDTH = 17.0  # seconds; narrower segments get no inline text
+# Four phases: request -> prepare -> route -> usable.
+PHASE_LABELS = {
+    "request": "Request VM",
+    "prepare": "Prepare env",
+    "route": "Compute route",
+    "usable": "Usable",
+}
 
 
 def read_rows(path: Path) -> list[dict]:
@@ -68,9 +76,7 @@ def draw(rows, out: str, width: float, height: float) -> None:
                 ax.barh(y, v, left=left, height=bar_h, color=fs.PHASE_COLORS[phase],
                         alpha=alpha, edgecolor="white", linewidth=0.8, zorder=2)
                 if v >= MIN_LABEL_WIDTH:
-                    # White reads well on the saturated P50 fills except on the light
-                    # ``detect`` grey, where it would disappear.
-                    txt = "white" if q == "P50" and phase != "detect" else fs.INK
+                    txt = "white" if q == "P50" else fs.INK
                     ax.text(left + v / 2, y, f"{v:.0f}", ha="center", va="center",
                             fontsize=8.4, color=txt, zorder=3)
                 left += v
@@ -78,10 +84,10 @@ def draw(rows, out: str, width: float, height: float) -> None:
             ax.text(left + 4, y, f"{left:.0f} s", ha="left", va="center",
                     fontsize=9.2, fontweight="bold", color=fs.INK)
 
-    # Dormant reuse never bootstraps; say it once, above the row where the phase would be.
-    skip_x = table[STRATEGIES[1]]["P50"]["detect"] + table[STRATEGIES[1]]["P50"]["provision"]
-    ax.text(skip_x + 2, 1.62, "bootstrap skipped", ha="left", va="center",
-            fontsize=7.8, color=fs.MUTED, style="italic")
+    # Dormant reuse never copies files into a fresh VM; mark the skipped phase once.
+    skip_x = table[STRATEGIES[1]]["P50"]["request"]
+    ax.text(skip_x + 2, 1.62, "prepare env skipped (VM already warm)",
+            ha="left", va="center", fontsize=7.8, color=fs.MUTED, style="italic")
 
     ax.set_yticks(ys)
     ax.set_yticklabels(("Cold start\nP50", "Cold start\nP95",
@@ -92,7 +98,8 @@ def draw(rows, out: str, width: float, height: float) -> None:
     ax.grid(axis="x", zorder=0)
 
     handles = [plt.Rectangle((0, 0), 1, 1, facecolor=fs.PHASE_COLORS[p]) for p in fs.PHASES]
-    ax.legend(handles, fs.PHASES, loc="lower left", bbox_to_anchor=(0.0, 1.005), ncol=5,
+    ax.legend(handles, [PHASE_LABELS[p] for p in fs.PHASES],
+              loc="lower left", bbox_to_anchor=(-0.02, 1.005), ncol=4,
               fontsize=8.6, handlelength=1.4, columnspacing=1.1, borderpad=0.3, frameon=False)
 
     fig.subplots_adjust(left=0.225, right=0.965, bottom=0.125, top=0.875)
@@ -102,7 +109,7 @@ def draw(rows, out: str, width: float, height: float) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", default="data")
-    parser.add_argument("--out", default="output/react-breakdown")
+    parser.add_argument("--out", default="output/fig2-react-breakdown")
     parser.add_argument("--write-demo", action="store_true")
     parser.add_argument("--width", type=float, default=6.4)
     parser.add_argument("--height", type=float, default=4.8)

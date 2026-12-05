@@ -86,7 +86,7 @@ def draw(rows, out: str, width: float, height: float) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", default="data")
-    parser.add_argument("--out", default="output/latency-cost-tradeoff")
+    parser.add_argument("--out", default="output/fig4-latency-cost-tradeoff")
     parser.add_argument("--write-demo", action="store_true")
     parser.add_argument("--width", type=float, default=6.4)
     parser.add_argument("--height", type=float, default=4.8)

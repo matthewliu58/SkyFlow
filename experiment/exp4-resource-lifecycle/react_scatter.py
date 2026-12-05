@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
-"""Fig. 3 - the react latency of every burst, not just the average.
+"""Fig. 3 - warm-hit rate vs burst interval: fixed T0 vs adaptive r(t).
 
-One dot per burst, so the reader can see (and check) that the gap between the two
-strategies is not produced by a single lucky run. The median is a solid rule, P95 a
-dashed one; the ratio of both is printed in the corner.
+This is the KPI of Sec. 5.2.2 that the latency figures cannot show: how many scale-out
+events the retention mechanism actually turns into cheap warm reuses. One synthetic
+workload per point (20 bursts at a fixed inter-arrival interval); the warm-hit rate is
+the fraction of bursts that find a still-retained VM.
+
+    fixed      r = T0, the window is the same regardless of recent activity
+    adaptive   r = T0 + lambda*xi(t), extended by recent bursts
+
+The two converge at very short intervals (both always warm) and very long ones (both
+always cold); adaptive wins in the middle, where recent activity keeps the window
+open. A shaded band marks that interval range, and the operating point is labelled.
 
     python react_scatter.py --write-demo
     python react_scatter.py
@@ -13,17 +21,15 @@ from __future__ import annotations
 
 import argparse
 import csv
-import random
 from pathlib import Path
 
 import matplotlib.pyplot as plt
-import numpy as np
 
 import demo_data
 import figure_style as fs
 
-STRATEGIES = ("Cold start", "Dormant reuse")
-COLORS = {"Cold start": fs.COLD, "Dormant reuse": fs.DORMANT}
+FIXED_S = demo_data.RET_T0
+ADAPTIVE_S = demo_data.RET_T0 + demo_data.RET_LAMBDA
 
 
 def read_rows(path: Path) -> list[dict]:
@@ -31,54 +37,52 @@ def read_rows(path: Path) -> list[dict]:
         return list(csv.DictReader(fh))
 
 
-def total_latency(row: dict) -> float:
-    return sum(float(row[f"{p}_s"]) for p in fs.PHASES)
-
-
-def draw(rows, out: str, width: float, height: float) -> None:
+def draw(rows: list[dict], out: str, width: float, height: float,
+         fixed_limit: float, adaptive_limit: float) -> None:
     fs.apply_style()
     fig, ax = plt.subplots(figsize=(width, height))
     fs.full_frame(ax)
 
-    rng = random.Random(3)
-    stats = {}
-    xticks = {"Cold start": 0.0, "Dormant reuse": 1.0}
+    g = [float(r["interval_s"]) for r in rows]
+    fixed = [float(r["fixed_rate"]) * 100 for r in rows]
+    adaptive = [float(r["adaptive_rate"]) * 100 for r in rows]
 
-    for strategy in STRATEGIES:
-        values = np.array([total_latency(r) for r in rows if r["strategy"] == strategy])
-        x0 = xticks[strategy]
-        xs = [x0 + rng.uniform(-0.13, 0.13) for _ in values]
-        ax.scatter(xs, values, s=40, color=COLORS[strategy], alpha=0.80,
-                   edgecolors="white", linewidths=0.5, zorder=3)
+    # Shade the interval band where adaptive still retains but fixed has expired:
+    # this is the region the mechanism is designed to win.
+    lo, hi = fixed_limit, adaptive_limit
+    ax.axvspan(lo, hi, color=fs.DORMANT, alpha=0.10, lw=0, zorder=0)
+    ax.text((lo + hi) / 2, 88, "adaptive wins", ha="center", va="top", fontsize=8.6,
+            color=fs.DORMANT, fontweight="bold")
 
-        p50, p95 = float(np.percentile(values, 50)), float(np.percentile(values, 95))
-        stats[strategy] = (p50, p95, len(values))
-        ax.plot([x0 - 0.30, x0 + 0.30], [p50, p50], color=fs.INK, lw=1.7, zorder=4)
-        ax.plot([x0 - 0.30, x0 + 0.30], [p95, p95], color=fs.INK, lw=1.1, ls=(0, (4, 2.4)), zorder=4)
-        ax.text(x0 + 0.34, p50, f"P50 {p50:.0f}", ha="left", va="center", fontsize=8.6, color=fs.INK)
-        ax.text(x0 + 0.34, p95, f"P95 {p95:.0f}", ha="left", va="center", fontsize=8.6, color=fs.MUTED)
+    ax.plot(g, fixed, color=fs.COLD, lw=1.8, marker="o", ms=5.5, zorder=3,
+            label=f"Fixed  T0 = {fixed_limit:.0f} s")
+    ax.plot(g, adaptive, color=fs.DORMANT, lw=1.8, marker="s", ms=5.5, zorder=3,
+            label=f"Adaptive  r = T0 + λ·ξ   (max ≈ {adaptive_limit:.0f} s)")
 
-    ratio50 = stats["Cold start"][0] / stats["Dormant reuse"][0]
-    ratio95 = stats["Cold start"][1] / stats["Dormant reuse"][1]
-    ax.text(0.02, 0.97, f"P50 ×{ratio50:.1f}   P95 ×{ratio95:.1f}", transform=ax.transAxes,
-            ha="left", va="top", fontsize=9.6, fontweight="bold", color=fs.INK,
-            bbox=dict(boxstyle="round,pad=0.34", facecolor="white", edgecolor=fs.GRID, lw=0.7))
+    ax.axvline(fixed_limit, color=fs.COLD, lw=0.9, ls=":", zorder=2)
+    ax.axvline(adaptive_limit, color=fs.DORMANT, lw=0.9, ls=":", zorder=2)
 
-    ax.set_xticks([xticks[s] for s in STRATEGIES])
-    ax.set_xticklabels([f"{s}\n(n={stats[s][2]})" for s in STRATEGIES])
-    ax.set_xlim(-0.55, 1.62)
-    ax.set_ylim(0, max(stats[s][1] for s in STRATEGIES) * 1.24)
-    ax.set_ylabel("End-to-end react latency (s)")
+    # Call out the largest gap between the two curves.
+    gaps = [(a - f, gi) for gi, f, a in zip(g, fixed, adaptive)]
+    gap, gi = max(gaps)
+    if gap > 1:
+        ai = g.index(gi)
+        ax.annotate(f"+{gap:.0f} pp at {gi:.0f}s", xy=(gi, adaptive[ai]),
+                    xytext=(gi + 90, 62),
+                    fontsize=8.6, color=fs.INK, ha="left",
+                    bbox=dict(boxstyle="round,pad=0.2", facecolor="white",
+                              edgecolor=fs.GRID, lw=0.7),
+                    arrowprops=dict(arrowstyle="-|>", lw=0.8, color=fs.INK,
+                                    shrinkA=3, shrinkB=3))
+
+    ax.set_xlim(0, max(g) * 1.03)
+    ax.set_ylim(0, 104)
+    ax.set_xticks(g)
+    ax.set_xlabel("Burst interval (s)")
+    ax.set_ylabel("Warm-hit rate (%)")
     ax.grid(axis="y", zorder=0)
-
-    handles = [
-        plt.Line2D([], [], color=fs.INK, lw=1.7, label="median"),
-        plt.Line2D([], [], color=fs.INK, lw=1.1, ls=(0, (4, 2.4)), label="P95"),
-        plt.Line2D([], [], color=fs.MUTED, marker="o", ls="none", markersize=6,
-                   label="one burst"),
-    ]
-    ax.legend(handles=handles, loc="upper right", fontsize=8.2, handlelength=1.6,
-              borderpad=0.5, labelspacing=0.45)
+    ax.legend(loc="lower left", fontsize=8.4, handlelength=1.8, borderpad=0.5,
+              labelspacing=0.5)
 
     fig.subplots_adjust(left=0.135, right=0.975, bottom=0.135, top=0.955)
     fs.save(fig, out)
@@ -87,7 +91,7 @@ def draw(rows, out: str, width: float, height: float) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", default="data")
-    parser.add_argument("--out", default="output/react-distribution")
+    parser.add_argument("--out", default="output/fig3-react-distribution")
     parser.add_argument("--write-demo", action="store_true")
     parser.add_argument("--width", type=float, default=6.4)
     parser.add_argument("--height", type=float, default=4.8)
@@ -96,11 +100,14 @@ def main() -> None:
     data_dir = Path(args.data_dir)
     if args.write_demo:
         demo_data.write_all(data_dir)
-    path = data_dir / "react-runs.csv"
+    path = data_dir / "warm-hit.csv"
     if not path.exists():
         raise SystemExit(f"missing {path}; run with --write-demo first")
 
-    draw(read_rows(path), args.out, args.width, args.height)
+    rows = read_rows(path)
+    fixed_limit = demo_data.RET_T0
+    adaptive_limit = demo_data.RET_T0 + demo_data.RET_LAMBDA
+    draw(rows, args.out, args.width, args.height, fixed_limit, adaptive_limit)
 
 
 if __name__ == "__main__":
