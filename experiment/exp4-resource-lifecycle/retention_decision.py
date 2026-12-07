@@ -74,13 +74,18 @@ def draw_burst_cases(cases: list[dict], out: str, width: float, height: float) -
     fixed_cov = sum(v <= fixed_limit for v in intervals) / len(intervals) * 100
     adaptive_cov = sum(v <= adaptive_limit for v in intervals) / len(intervals) * 100
     box = dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor=fs.GRID, lw=0.7)
-    # y in axes fraction, x in data units so each label hugs the right side of its line.
-    ax.text(fixed_limit + 14, 0.96, f"fixed {fixed_cov:.0f}%",
-            transform=ax.get_xaxis_transform(), fontsize=8.6, color=fixed_line,
-            ha="left", va="top", bbox=box, zorder=4)
-    ax.text(adaptive_limit + 14, 0.96, f"adaptive {adaptive_cov:.0f}%",
-            transform=ax.get_xaxis_transform(), fontsize=8.6, color=fs.INK,
-            ha="left", va="top", bbox=box, zorder=4)
+    # Each label sits up and to the right of its line and points back at it, so a
+    # percentage can never be read against the wrong threshold. x is in data units and
+    # y in axes fraction, so a label keeps its height whatever the counts do.
+    for limit, label, color in (
+        (fixed_limit, f"fixed {fixed_cov:.0f}%", fixed_line),
+        (adaptive_limit, f"adaptive {adaptive_cov:.0f}%", fs.INK),
+    ):
+        ax.annotate(label, xy=(limit, 0.78), xycoords=ax.get_xaxis_transform(),
+                    xytext=(limit + 52, 0.96), textcoords=ax.get_xaxis_transform(),
+                    ha="left", va="top", fontsize=8.6, color=color, bbox=box, zorder=4,
+                    arrowprops=dict(arrowstyle="-|>", mutation_scale=9, color=color,
+                                    lw=0.9, shrinkA=2, shrinkB=1))
 
     from matplotlib.patches import Patch
     handles = [
