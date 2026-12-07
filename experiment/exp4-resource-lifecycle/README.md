@@ -9,9 +9,9 @@ keeps a VM after a burst, and how long is worth keeping it.
 
 | Script | Output | What it shows |
 | --- | --- | --- |
-| `spike_interval_definition.py` | `output/fig1a-spike-interval-definition` | 2x2 grid of four burst shapes on independent time axes: several short spikes; one long spike with many triggers; small spikes followed by a large one; and a large spike followed by several small ones. Each gap between adjacent spikes is one `time between consecutive spikes` observation. |
-| `retention_decision.py` | `output/fig1-burst-cases` | A histogram of burst gaps from a real trace, shaded by which policy can shield the gap: dark grey = both policies shield it, mid grey = only adaptive shields it, light grey = neither. `fixed 43%` vs `adaptive 70%` is called out — the mid-grey band is the cases a static window cannot shield. |
-| `retention_decision.py` | `output/fig2-t0-selection` | The cost of that coverage: sweeping T0 trades react latency P50 against idle cost. The flat region (5–10 min) is where a reasonable T0 is chosen from the observed cases, not a marked optimum. |
+| `spike_interval_definition.py` | `output/fig1a-spike-interval-definition` | 2x2 grid of four burst shapes on independent time axes: several short spikes; one long spike with many triggers; small spikes followed by a large one; and a large spike followed by several small ones. Each gap between adjacent spikes is one `time between consecutive spikes` observation. The burst window is bounded by two faint red guides and the red ruler above it marks the burst plus each individual spike detection, so the measurement is one hue against a black load curve in all four panels. |
+| `retention_decision.py` | `output/fig1-burst-cases` | A histogram of burst gaps from a real trace, shaded by which policy can shield the gap: blue = both policies shield it, orange = only adaptive shields it, light grey = neither. `fixed 43%` vs `adaptive 70%` is called out — the orange band is the cases a static window cannot shield — and the configuration behind both thresholds (`T0`, `λ`, `τ`) is printed in the panel, so the percentages are not read out of context. |
+| `retention_decision.py` | `output/fig2-param-cost` | The price of that coverage: two curves on one USD axis, `T0` (the fixed window every idle gap keeps open) and `λ` (the extra window recent burstiness buys), each swept 0→10 min while the other sits at its default. `T0` is the knob decided first — it is paid on every gap — and `λ` is then weighed against a `T0` of 3 min. Each curve ends with the cost *and* the warm-hit rate it buys at that point, so a steeper curve cannot be read as "more expensive" before its coverage is read. The constants behind both sweeps (τ, Tθ) are printed inside the panel. What the money buys is Fig. 1 (coverage) and Fig. 3 (react latency). |
 | `react_breakdown.py` | `output/fig3-react-breakdown` | The payoff of a warm hit: horizontal stacked bars, cold start vs dormant reuse at P50 and P95, split into request / prepare / route / usable. Dormant reuse skips preparing a fresh VM (no file copy), so its react is a short wake-up. The negative side of the story is in Fig. 2: holding VMs longer to raise the hit rate increases idle cost. |
 
 All four are 6.4 x 4.8 in (1920 x 1440 px at 300 dpi).
@@ -20,8 +20,10 @@ The narrative in Sec. 5.2 is three steps:
 1. **The cases.** Figure 1a defines what a spike and the gap between consecutive
    spikes are; Figure 1 then shows the gaps a node actually sees and why adaptive
    retention shields more of them than a fixed window.
-2. **Choosing the parameter.** Figure 2 shows the latency/cost trade-off and where a
-   reasonable T0 sits — from the cases, not a handed-down constant.
+2. **The price.** Figure 2 prices the two knobs that actually move the bill, on one USD
+   axis: how much another minute of `T0` costs, and how much another minute of `λ` costs.
+   `T0` comes first because every idle gap pays it whatever else is configured; `λ` is
+   then weighed on top of a `T0` of 3 min.
 3. **What a covered case is worth.** Figure 3 shows that a warm hit deletes the
    prepare phase — the latency gain the policy is buying with its idle cost.
 
@@ -43,19 +45,25 @@ exp4-resource-lifecycle/
 ```text
 burst-cases.csv       interval_s             many burst intervals from a real trace
 warm-hit.csv          interval_s,fixed_rate,adaptive_rate,n_bursts
-param-sweep.csv       param,label,value,latency_p50_s,latency_p95_s,cost_usd,
-                                             warm_hit_rate,cold_starts
+param-cost.csv        param,value_s,value_min,cost_usd,warm_hit_rate,latency_p50_s,
+                                             latency_p95_s
 react-runs.csv        strategy,burst_id,request_s,prepare_s,route_s,usable_s
                                              request resources / prepare environment
                                              (copy files) / compute route / usable
 ```
 
-`burst-cases.csv` feeds Fig. 1. `param-sweep.csv` carries four sweeps, one per core
-retention parameter (T0, λ, τ, Tθ); Fig. 2 plots the T0 sweep. Within a sweep only
-that parameter moves; the other three stay at baseline. `react-runs.csv` feeds Fig. 3:
-the end-to-end latency is *derived* by summing the phase columns, never stored, so bar
-lengths and printed numbers cannot disagree. `warm-hit.csv` is kept as raw coverage
-data for the text, but is not plotted.
+`burst-cases.csv` feeds Fig. 1. `param-cost.csv` feeds Fig. 2: `param` is `T0` or
+`lambda`, `value_s` is the swept value of that knob, and the row carries the resulting
+cost, coverage and latency. The `T0` rows are evaluated with `λ = 0`; the `λ` rows sit on
+top of `T0 = 180 s`, so the two curves share one point where `λ = 0`. τ is held fixed
+because it defines what "recently active" means — the same 200 s value defines one
+burst in Fig. 1a, so sweeping it would change the meaning of the y axis of that figure
+too. `T_p` does not appear here at all: it only decides when a VM is promoted to
+Permanent, so it never enters the cost. Tθ is left wide so the curve shape comes from
+the workload rather than a cap. `react-runs.csv` feeds Fig. 3: the end-to-end latency
+is *derived* by summing the phase columns, never stored,
+so bar lengths and printed numbers cannot disagree. `warm-hit.csv` is kept as raw
+coverage data for the text, but is not plotted.
 
 ## Usage
 
@@ -104,8 +112,10 @@ into the paper.
 - dormant P50 end-to-end is **not** at least 3x below cold start;
 - the dormant row still shows a non-zero prepare phase (the parked VM is not warm);
 - adaptive does not win in the middle gap band of the real burst cases;
-- the T0 sweep never flattens — if cost keeps buying latency to the largest T0, the
-  sweep has not reached the interesting region yet;
+- adaptive costs as much as static over-provision — retention is being paid for
+  whether or not bursts arrive;
+- no point on either sweeps sits between the `T0` and `λ` curves — the two knobs are
+  not actually different in how they spend money;
 - raising Tθ never changes latency — the Permanent threshold is above every r(t) the
   workload ever reaches.
 

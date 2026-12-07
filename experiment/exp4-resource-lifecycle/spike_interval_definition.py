@@ -19,6 +19,12 @@ SMALL_BIG_TRIGGERS = (100.0, 170.0, 380.0)
 BIG_SMALL_TRIGGERS = (150.0, 350.0, 420.0, 490.0)
 PLATEAU_CENTER = 390.0
 
+# One hue carries the measurement (burst window + interval ruler), the load itself stays
+# neutral. Giving each panel its own colour would suggest the four shapes are categories
+# of something, which they are not - they are four instances of the same quantity.
+TRACE = fs.INK
+RULER = fs.COLD
+
 
 def _gauss(t, center, width):
     return np.exp(-0.5 * ((t - center) / width) ** 2)
@@ -36,21 +42,26 @@ def _traffic(rng, t, centers, widths, heights, plateau=False):
     return trace + 0.005 * rng.normal(size=t.size)
 
 
-def _draw_case(ax, t, trace, triggers, color, burst_span):
-    ax.plot(t, trace, color=color, lw=0.7, zorder=2)
-
+def _draw_case(ax, t, trace, triggers, burst_span):
     lo, hi = burst_span
+    # The burst window is delimited by two faint red guides rather than a filled band: a
+    # tint under a 0.7 pt black curve greys the curve out, while bare guides keep the
+    # load line black and still group the four panels.
+    for edge in (lo, hi):
+        ax.axvline(edge, color=RULER, lw=1.5, ls=(0, (4, 3)), alpha=0.55, zorder=0)
+    ax.plot(t, trace, color=TRACE, lw=0.7, zorder=2)
+
     y = 1.38
     # Interval ruler above the trace: the span line with end caps delimits one burst,
     # the small ticks mark the individual spike detections. Keeping the ruler clear of
     # the trace avoids the heavy markers sitting on top of the curve.
-    ax.plot([lo, hi], [y, y], color=color, lw=0.6, zorder=3)
-    ax.plot([lo, lo], [y - 0.05, y + 0.05], color=color, lw=0.6, zorder=3)
-    ax.plot([hi, hi], [y - 0.05, y + 0.05], color=color, lw=0.6, zorder=3)
+    ax.plot([lo, hi], [y, y], color=RULER, lw=1.1, zorder=3)
+    ax.plot([lo, lo], [y - 0.05, y + 0.05], color=RULER, lw=1.1, zorder=3)
+    ax.plot([hi, hi], [y - 0.05, y + 0.05], color=RULER, lw=1.1, zorder=3)
     for c in triggers:
-        ax.plot([c, c], [y - 0.022, y + 0.022], color=color, lw=0.5, zorder=3)
+        ax.plot([c, c], [y - 0.022, y + 0.022], color=RULER, lw=0.8, zorder=3)
     ax.text((lo + hi) / 2, y + 0.06, "one burst",
-            ha="center", va="bottom", fontsize=9, color=color)
+            ha="center", va="bottom", fontsize=9, color=RULER)
 
     fs.full_frame(ax)
     ax.set_ylim(0.1, 1.62)
@@ -76,13 +87,13 @@ def draw_definition(out: str, width: float, height: float) -> None:
     big_small = _traffic(rng, t_big_small, BIG_SMALL_TRIGGERS, (32, 10, 10, 10),
                          (0.78, 0.16, 0.19, 0.15))
 
-    _draw_case(axes[0, 0], t_short, short, SHORT_TRIGGERS, fs.INK,
+    _draw_case(axes[0, 0], t_short, short, SHORT_TRIGGERS,
                (SHORT_TRIGGERS[0] - 12, SHORT_TRIGGERS[-1] + 12))
-    _draw_case(axes[0, 1], t_long, long, LONG_TRIGGERS, fs.INK,
+    _draw_case(axes[0, 1], t_long, long, LONG_TRIGGERS,
                (LONG_TRIGGERS[0] - 18, LONG_TRIGGERS[-1] + 18))
-    _draw_case(axes[1, 0], t_small_big, small_big, SMALL_BIG_TRIGGERS, fs.INK,
+    _draw_case(axes[1, 0], t_small_big, small_big, SMALL_BIG_TRIGGERS,
                (SMALL_BIG_TRIGGERS[0] - 12, SMALL_BIG_TRIGGERS[-1] + 25))
-    _draw_case(axes[1, 1], t_big_small, big_small, BIG_SMALL_TRIGGERS, fs.INK,
+    _draw_case(axes[1, 1], t_big_small, big_small, BIG_SMALL_TRIGGERS,
                (BIG_SMALL_TRIGGERS[0] - 25, BIG_SMALL_TRIGGERS[-1] + 12))
 
     for i, ax in enumerate(axes.flat):

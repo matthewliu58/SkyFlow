@@ -1,8 +1,8 @@
 """Synthetic inputs for the exp4 figures.
 
-Four CSVs, one per measurement the experiment produces. They exist so the figures can
-be laid out before a single real burst is replayed; every number here is invented and
-must be replaced by a real run before the figures go into the paper.
+One CSV per measurement the experiment produces. They exist so the figures can be laid
+out before a single real burst is replayed; every number here is invented and must be
+replaced by a real run before the figures go into the paper.
 
     burst-trace.csv         time_s,offered_load            normalised demand (1.0 = link capacity)
     lifecycle-events.csv    time_s,state,vms               FSM state per segment
@@ -10,8 +10,8 @@ must be replaced by a real run before the figures go into the paper.
     react-runs.csv          strategy,burst_id,request_s,prepare_s,route_s,usable_s
     warm-hit.csv            interval_s,fixed_rate,adaptive_rate,n_bursts
     burst-cases.csv         interval_s             many burst intervals from a real trace
-    param-sweep.csv         param,label,value,latency_p50_s,latency_p95_s,cost_usd,
-                                                 warm_hit_rate,cold_starts
+    param-cost.csv          param,value_s,value_min,cost_usd,warm_hit_rate,latency_p50_s,
+                                          latency_p95_s
 
 All generators take a seed, so ``--write-demo`` is reproducible.
 """
@@ -70,7 +70,9 @@ RET_BURST_HALF = 55.0 # triangular burst half-width (s)
 def _write(path: Path, header, rows) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", newline="") as fh:
-        writer = csv.writer(fh)
+        # Explicit LF terminator: the default "\r\n" would rewrite every committed
+        # CSV on each regeneration and bury real data changes in whitespace noise.
+        writer = csv.writer(fh, lineterminator="\n")
         writer.writerow(header)
         writer.writerows(rows)
     print(f"wrote {path}")
@@ -266,17 +268,19 @@ def write_warm_hit(data_dir: Path, seed: int = 5) -> None:
     )
 
 
-# --- parameter sensitivity (Fig. 4) --------------------------------------------
-# One parameter moves at a time; the other three stay at their baseline. Every row
-# is derived from the same retention model r = T0 + lambda*xi, so the four panels
-# are mutually consistent and no "optimal" point is baked in.
-PARAM_BASE = dict(T0=180.0, lam=240.0, tau=200.0, Ttheta=1200.0)
-PARAM_SWEEPS = (
-    ("T0", "T0 (s)", (0.0, 60.0, 120.0, 180.0, 300.0, 600.0, 1200.0)),
-    ("lam", "lambda (s)", (0.0, 60.0, 120.0, 240.0, 360.0, 600.0, 900.0)),
-    ("tau", "tau (s)", (40.0, 80.0, 160.0, 320.0, 640.0, 1280.0)),
-    ("Ttheta", "Ttheta (s)", (240.0, 360.0, 600.0, 900.0, 1500.0, 2400.0)),
-)
+# --- parameter cost (Fig. 2) ---------------------------------------------------
+# Only the two knobs that actually move the bill are swept: T0 (how long *every* idle
+# window stays open) and lambda (how much extra window recent burstiness buys). Each is
+# swept alone while the other sits at its default, so the two curves answer "what does
+# one more minute of this knob cost?" on the same USD axis. tau stays fixed because it
+# defines what "recently active" means (and the same value defines a burst in Fig. 1a);
+# T_p only decides when a VM is promoted to Permanent, so it never enters the cost at all;
+# T_theta is left wide so the plateau comes from the workload rather than a cap.
+DEFAULT_TAU = 200.0
+DEFAULT_TP = 300.0
+DEFAULT_T_THETA = 1200.0
+SWEEP_BASE_T0 = 180.0                                   # lambda sweep holds T0 at 3 min
+SWEEP_VALUES = (0.0, 120.0, 240.0, 360.0, 480.0, 600.0)  # 0..10 min in 2 min steps
 # Burr-like burst train: a dense cluster, a gap, another cluster. The gaps decide
 # which bursts land inside a still-open retention window.
 PARAM_GAPS = (120, 150, 180, 240, 300, 420, 150, 180, 600, 240,
@@ -337,21 +341,22 @@ def write_burst_cases(data_dir: Path, seed: int = 3) -> None:
     _write(data_dir / "burst-cases.csv", ("interval_s",), [(f"{v:.1f}",) for v in cases])
 
 
-def write_param_sweep(data_dir: Path) -> None:
-    """One sweep per core retention parameter, with the other three fixed."""
+def write_param_cost(data_dir: Path) -> None:
+    """Cost of sweeping one core parameter at a time."""
     rows = []
-    for key, label, values in PARAM_SWEEPS:
-        for v in values:
-            params = dict(PARAM_BASE)
-            params[key] = v
-            m = _param_evaluate(**params)
-            rows.append((key, label, f"{v:.1f}", f"{m['latency_p50_s']:.1f}",
-                         f"{m['latency_p95_s']:.1f}", f"{m['cost_usd']:.2f}",
-                         f"{m['warm_rate']:.3f}", m["cold_starts"]))
+    for param in ("T0", "lambda"):
+        for value in SWEEP_VALUES:
+            if param == "T0":
+                m = _param_evaluate(value, 0.0, DEFAULT_TAU, DEFAULT_T_THETA)
+            else:
+                m = _param_evaluate(SWEEP_BASE_T0, value, DEFAULT_TAU, DEFAULT_T_THETA)
+            rows.append((param, f"{value:.0f}", f"{value / 60:.1f}",
+                         f"{m['cost_usd']:.2f}", f"{m['warm_rate']:.3f}",
+                         f"{m['latency_p50_s']:.1f}", f"{m['latency_p95_s']:.1f}"))
     _write(
-        data_dir / "param-sweep.csv",
-        ("param", "label", "value", "latency_p50_s", "latency_p95_s",
-         "cost_usd", "warm_hit_rate", "cold_starts"),
+        data_dir / "param-cost.csv",
+        ("param", "value_s", "value_min", "cost_usd", "warm_hit_rate",
+         "latency_p50_s", "latency_p95_s"),
         rows,
     )
 
@@ -362,4 +367,4 @@ def write_all(data_dir: Path) -> None:
     write_react_runs(data_dir)
     write_warm_hit(data_dir)
     write_burst_cases(data_dir)
-    write_param_sweep(data_dir)
+    write_param_cost(data_dir)
