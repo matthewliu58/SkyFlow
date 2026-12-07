@@ -44,40 +44,43 @@ def draw_burst_cases(cases: list[dict], out: str, width: float, height: float) -
     bins = np.arange(0, 1260, 80)
     counts, edges = np.histogram(intervals, bins=bins)
 
-    # Colour each bin by which policy can keep a VM across that gap: fixed T0 covers
-    # the short ones, adaptive r(t) also covers the middle band, and neither can
-    # cover a long idle period.
+    # Grey ramp per coverage class: fixed T0 covers the short gaps, adaptive r(t)
+    # also covers the middle band, neither covers a long idle period. Keeping the
+    # bars grey leaves the two threshold lines (red, black) as the only accents.
+    grey_both, grey_adaptive = "#585858", "#A6A6A6"
     bar_colors = []
     for left, right in zip(edges[:-1], edges[1:]):
         mid = (left + right) / 2
         if mid <= fixed_limit:
-            bar_colors.append(fs.DORMANT)
+            bar_colors.append(grey_both)
         elif mid <= adaptive_limit:
-            bar_colors.append("#9DBBE0")
+            bar_colors.append(grey_adaptive)
         else:
             bar_colors.append(fs.SHADE)
     ax.bar(edges[:-1], counts, width=(edges[1] - edges[0]) * 0.96,
            color=bar_colors, edgecolor="white", linewidth=0.6, align="edge", zorder=2)
 
     ax.axvline(fixed_limit, color=fs.COLD, lw=1.4, ls="--", zorder=3)
-    ax.axvline(adaptive_limit, color=fs.DORMANT, lw=1.4, ls="--", zorder=3)
+    ax.axvline(adaptive_limit, color=fs.INK, lw=1.4, ls="--", zorder=3)
 
     fixed_cov = sum(v <= fixed_limit for v in intervals) / len(intervals) * 100
     adaptive_cov = sum(v <= adaptive_limit for v in intervals) / len(intervals) * 100
     box = dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor=fs.GRID, lw=0.7)
-    ax.text(0.02, 0.96, f"fixed {fixed_cov:.0f}%", transform=ax.transAxes,
-            fontsize=8.6, color=fs.COLD, ha="left", va="top", bbox=box)
-    ax.text(0.28, 0.96, f"adaptive {adaptive_cov:.0f}%", transform=ax.transAxes,
-            fontsize=8.6, color=fs.DORMANT, ha="left", va="top", bbox=box)
+    # y in axes fraction, x in data units so each label hugs the right side of its line.
+    ax.text(fixed_limit + 14, 0.96, f"fixed {fixed_cov:.0f}%",
+            transform=ax.get_xaxis_transform(), fontsize=8.6, color=fs.COLD,
+            ha="left", va="top", bbox=box, zorder=4)
+    ax.text(adaptive_limit + 14, 0.96, f"adaptive {adaptive_cov:.0f}%",
+            transform=ax.get_xaxis_transform(), fontsize=8.6, color=fs.INK,
+            ha="left", va="top", bbox=box, zorder=4)
 
     from matplotlib.patches import Patch
     handles = [
-        Patch(facecolor=fs.DORMANT, label="Both shield the whole run"),
-        Patch(facecolor="#9DBBE0", label="Only adaptive shields the whole run"),
-        Patch(facecolor=fs.SHADE, edgecolor=fs.GRID,
-              label="Neither shields the whole run"),
+        Patch(facecolor=grey_both, label="Both"),
+        Patch(facecolor=grey_adaptive, label="Adaptive only"),
+        Patch(facecolor=fs.SHADE, edgecolor=fs.GRID, label="Neither"),
     ]
-    ax.legend(handles=handles, loc="upper right", fontsize=8.2, handlelength=1.4,
+    ax.legend(handles=handles, loc="upper right", fontsize=8.6, handlelength=1.4,
               borderpad=0.3, frameon=True)
 
     ax.set_xlabel("Time between consecutive spikes (s)", fontsize=11)

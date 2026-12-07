@@ -18,8 +18,6 @@ LONG_TRIGGERS = (240.0, 320.0, 400.0, 480.0)
 SMALL_BIG_TRIGGERS = (100.0, 170.0, 380.0)
 BIG_SMALL_TRIGGERS = (150.0, 350.0, 420.0, 490.0)
 PLATEAU_CENTER = 390.0
-COLOR_SMALL_BIG = "#DD8452"
-COLOR_BIG_SMALL = "#9467BD"
 
 
 def _gauss(t, center, width):
@@ -39,19 +37,20 @@ def _traffic(rng, t, centers, widths, heights, plateau=False):
 
 
 def _draw_case(ax, t, trace, triggers, color, burst_span):
-    ax.plot(t, trace, color=color, lw=1.4, zorder=2)
-    for c in triggers:
-        y = float(np.interp(c, t, trace))
-        ax.plot(c, y, marker="v", color=color, ms=5, zorder=4)
+    ax.plot(t, trace, color=color, lw=0.7, zorder=2)
 
     lo, hi = burst_span
     y = 1.38
-    ax.plot([lo, hi], [y, y], color=color, lw=1.1)
-    ax.plot([lo, lo], [y - 0.04, y + 0.04], color=color, lw=1.1)
-    ax.plot([hi, hi], [y - 0.04, y + 0.04], color=color, lw=1.1)
-    ax.text((lo + hi) / 2, y + 0.04, "one burst",
-            ha="center", va="bottom", fontsize=9, color=color,
-            fontweight="bold")
+    # Interval ruler above the trace: the span line with end caps delimits one burst,
+    # the small ticks mark the individual spike detections. Keeping the ruler clear of
+    # the trace avoids the heavy markers sitting on top of the curve.
+    ax.plot([lo, hi], [y, y], color=color, lw=0.6, zorder=3)
+    ax.plot([lo, lo], [y - 0.05, y + 0.05], color=color, lw=0.6, zorder=3)
+    ax.plot([hi, hi], [y - 0.05, y + 0.05], color=color, lw=0.6, zorder=3)
+    for c in triggers:
+        ax.plot([c, c], [y - 0.022, y + 0.022], color=color, lw=0.5, zorder=3)
+    ax.text((lo + hi) / 2, y + 0.06, "one burst",
+            ha="center", va="bottom", fontsize=9, color=color)
 
     fs.full_frame(ax)
     ax.set_ylim(0.1, 1.62)
@@ -77,16 +76,14 @@ def draw_definition(out: str, width: float, height: float) -> None:
     big_small = _traffic(rng, t_big_small, BIG_SMALL_TRIGGERS, (32, 10, 10, 10),
                          (0.78, 0.16, 0.19, 0.15))
 
-    _draw_case(axes[0, 0], t_short, short, SHORT_TRIGGERS, fs.COLD,
+    _draw_case(axes[0, 0], t_short, short, SHORT_TRIGGERS, fs.INK,
                (SHORT_TRIGGERS[0] - 12, SHORT_TRIGGERS[-1] + 12))
-    _draw_case(axes[0, 1], t_long, long, LONG_TRIGGERS, fs.DORMANT,
+    _draw_case(axes[0, 1], t_long, long, LONG_TRIGGERS, fs.INK,
                (LONG_TRIGGERS[0] - 18, LONG_TRIGGERS[-1] + 18))
-    _draw_case(axes[1, 0], t_small_big, small_big, SMALL_BIG_TRIGGERS,
-               COLOR_SMALL_BIG, (SMALL_BIG_TRIGGERS[0] - 12,
-                                 SMALL_BIG_TRIGGERS[-1] + 25))
-    _draw_case(axes[1, 1], t_big_small, big_small, BIG_SMALL_TRIGGERS,
-               COLOR_BIG_SMALL, (BIG_SMALL_TRIGGERS[0] - 25,
-                                 BIG_SMALL_TRIGGERS[-1] + 12))
+    _draw_case(axes[1, 0], t_small_big, small_big, SMALL_BIG_TRIGGERS, fs.INK,
+               (SMALL_BIG_TRIGGERS[0] - 12, SMALL_BIG_TRIGGERS[-1] + 25))
+    _draw_case(axes[1, 1], t_big_small, big_small, BIG_SMALL_TRIGGERS, fs.INK,
+               (BIG_SMALL_TRIGGERS[0] - 25, BIG_SMALL_TRIGGERS[-1] + 12))
 
     for i, ax in enumerate(axes.flat):
         ax.set_title(f"Case {i + 1}", fontsize=10, loc="center")
