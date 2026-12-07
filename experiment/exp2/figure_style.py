@@ -24,13 +24,15 @@ import matplotlib.pyplot as plt
 # in the text. SkyFlow last so it is drawn on top when curves overlap.
 CONFIGS = ["Throughput-Optimal", "Cost-Optimal", "SkyFlow"]
 
-# Blue and orange for the two pure baselines, red for SkyFlow. This repeats the
-# mapping already used by the throughput figure in exp1, so the red series is
-# recognisably "ours" without reading the legend.
+# Okabe-Ito hues: three colours that stay apart under the common forms of
+# colour-vision deficiency and, unlike the previous seaborn trio, put no two
+# configurations in neighbouring hues. SkyFlow keeps the warm vermillion so it
+# still reads as "ours" next to the two cooler baselines, and the marker shapes
+# stay unique so a grayscale print loses no information.
 CONFIG_COLORS = {
-    "Throughput-Optimal": "#4C72B0",
-    "Cost-Optimal": "#DD8452",
-    "SkyFlow": "#C44E52",
+    "Throughput-Optimal": "#009E73",  # bluish green, − price term
+    "Cost-Optimal": "#56B4E9",  # sky blue, − queue term
+    "SkyFlow": "#D55E00",  # vermillion, full $W_e$
 }
 
 # Marker shapes survive a grayscale print where hues collapse, so every figure

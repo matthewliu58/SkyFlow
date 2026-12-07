@@ -63,11 +63,14 @@ names so the harness contract does not move, and `CONFIG_LABELS` in
 | `fairness_throughput.py` | `output/fairness-throughput.{png,pdf}` | Fig. 3 | SkyFlow only, dual axis over the increasing input-load tiers: Jain in red (solid, circles, left) against aggregated throughput in black (dashed, squares, right); only the curves are coloured, axis labels stay black. The figure is not a comparison — colour encodes the quantity here, since there is only one scheme |
 
 `figure_style.py` holds the shared palette, so a configuration keeps one colour
-and one marker across all three figures (blue = price term removed, orange =
-queue term removed, red = both terms kept), and it also owns the neutral ramp
+and one marker across all three figures (green = price term removed, sky blue =
+queue term removed, vermillion = both terms kept), and it also owns the neutral ramp
 everything else uses: `INK` for text and frames, `GRID`/`DIVIDER` for structure
 lines, `BAND` for the load-tier shading, and `BOX_ALPHA` so a large filled box
-and a single marker carry the same apparent weight. The topology figure does not
+and a single marker carry the same apparent weight. The three config hues are
+taken from the Okabe-Ito set: they stay distinguishable under the common forms
+of colour-vision deficiency, and in a grayscale print the marker shape becomes
+the second key. The topology figure does not
 import it: it encodes storage-vs-proxy, not configurations, so it stays
 grey/white.
 

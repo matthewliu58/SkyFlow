@@ -75,7 +75,7 @@ LINK_LABELS = {
 LINK_MARKERS = {"asia-europe": "D", "north-america-europe": "^"}
 # A diamond reads heavier than a triangle at the same point size, so the two
 # shapes are tuned to carry the same visual weight.
-LINK_MARKER_SIZES = {"asia-europe": 16.0, "north-america-europe": 19.0}
+LINK_MARKER_SIZES = {"asia-europe": 13.0, "north-america-europe": 15.5}
 CONFIG_KEY_MARKER = "p"
 
 # Per-link level: (cost per GB USD, throughput Gbps) at the Throughput-Optimal
@@ -356,13 +356,13 @@ def draw(
     # axes, so the figure stays one rectangle.
     legend_cfgs = ["SkyFlow"] + [cfg for cfg in CONFIGS if cfg != "SkyFlow"]
     handles = [
-        Line2D([], [], marker=CONFIG_KEY_MARKER, linestyle="none", markersize=15,
+        Line2D([], [], marker=CONFIG_KEY_MARKER, linestyle="none", markersize=12.5,
                markerfacecolor=CONFIG_COLORS[cfg], markeredgecolor=INK,
                label=CONFIG_LABELS.get(cfg, cfg))
         for cfg in legend_cfgs
     ] + [
         Line2D([], [], marker=LINK_MARKERS.get(link, "D"), linestyle="none",
-               markersize=15, markerfacecolor="white", markeredgecolor=INK,
+               markersize=12.5, markerfacecolor="white", markeredgecolor=INK,
                markeredgewidth=1.1, label=LINK_LABELS.get(link, link))
         for link in links
     ] + [
