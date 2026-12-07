@@ -37,6 +37,18 @@ CONFIG_COLORS = {
 # that puts configurations side by side also varies the marker.
 CONFIG_MARKERS = {"Throughput-Optimal": "s", "Cost-Optimal": "^", "SkyFlow": "o"}
 
+# Display names. The two baselines are not competing systems: each one is the
+# ablation of a single term of the composite weight W_e = w_R Q_e + V_R p_e that
+# the routing controller minimises over. Naming them after the term they drop
+# lets the throughput-cost figure carry the ablation of W_e itself, instead of
+# leaving the reader to be told the same thing again in a separate section.
+# The CSV keys stay as they are, so the harness contract does not move.
+CONFIG_LABELS = {
+    "SkyFlow": "SkyFlow (full $W_e$)",
+    "Throughput-Optimal": "− price term",
+    "Cost-Optimal": "− queue term",
+}
+
 INK = "#1A1A1A"
 GRID = "#BBBBBB"
 MUTED = "#6E6E6E"

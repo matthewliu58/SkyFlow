@@ -45,21 +45,31 @@ different resolutions. 11 pt labels keep the text-to-page ratio at 6.4 in.
 
 ## Result figures (section 6.2)
 
-Three scripts, one per claim, all comparing the same three configurations:
+Three scripts, one per claim, all comparing the same three configurations.
+
+The two "baselines" are not competing systems: each one is the composite edge
+weight `W_e = w_R Q_e + V_R p_e` with a single term removed. `Throughput-Optimal`
+drops the price term (it keeps `w_R Q_e`), `Cost-Optimal` drops the queue term,
+and `SkyFlow` keeps both. Figures 1 and 2 therefore double as the ablation of
+`W_e`: one point/column per term removed, plus the full setting. The legend and
+the x axis say so (`− price term`, `− queue term`); the CSV keys keep the older
+names so the harness contract does not move, and `CONFIG_LABELS` in
+`figure_style.py` is the single place that maps one to the other.
 
 | Script | Output | Figure | Question it answers |
 | --- | --- | --- | --- |
-| `throughput_cost.py` | `output/throughput-cost.{png,pdf}` | Fig. 1 | One vertical strip per (transfer pair, configuration) at that path's fixed unit price: x = cost per GB, y = throughput of each task. Colour = configuration, marker shape = pair (◇ = Asia→Europe, △ = North America→Europe; the filled pentagons in the legend are colour keys only). Does SkyFlow buy the baseline throughput at near-baseline cost? |
-| `stability.py` | `output/stability.{png,pdf}` | Fig. 2 | One axes, two boxes per configuration: solid = queue-backlog variance (the effect), hatched = node-bandwidth variance (the control that rules out a calmer network). Both are Gbps², so they share one axis instead of two panels |
+| `throughput_cost.py` | `output/throughput-cost.{png,pdf}` | Fig. 1 | One vertical strip per (transfer pair, configuration) at that path's fixed unit price: x = cost per GB, y = throughput of each task. Colour = configuration, marker shape = pair (◇ = Asia→Europe, △ = North America→Europe; the filled pentagons in the legend are colour keys only). A dashed grey curve traces the efficiency edge just outside the markers: a guide to the eye for which corner of the cost-throughput plane the data occupies. Does SkyFlow keep the throughput of the price-less setting at close to the cost of the queue-less one? |
+| `stability.py` | `output/stability.{png,pdf}` | Fig. 2 | One axes, two boxes per configuration: solid = queue-backlog variance (the effect), hatched = node-bandwidth variance (the control that rules out a calmer network). Both are Gbps², so they share one axis instead of two panels. Columns run full weight first, then the two single-term removals. |
 | `fairness_throughput.py` | `output/fairness-throughput.{png,pdf}` | Fig. 3 | SkyFlow only, dual axis over the increasing input-load tiers: Jain in red (solid, circles, left) against aggregated throughput in black (dashed, squares, right); only the curves are coloured, axis labels stay black. The figure is not a comparison — colour encodes the quantity here, since there is only one scheme |
 
 `figure_style.py` holds the shared palette, so a configuration keeps one colour
-and one marker across all three figures (blue = Throughput-Optimal, orange =
-Cost-Optimal, red = SkyFlow), and it also owns the neutral ramp everything else
-uses: `INK` for text and frames, `GRID`/`DIVIDER` for structure lines, `BAND` for
-the load-tier shading, and `BOX_ALPHA` so a large filled box and a single marker
-carry the same apparent weight. The topology figure does not import it: it
-encodes storage-vs-proxy, not configurations, so it stays grey/white.
+and one marker across all three figures (blue = price term removed, orange =
+queue term removed, red = both terms kept), and it also owns the neutral ramp
+everything else uses: `INK` for text and frames, `GRID`/`DIVIDER` for structure
+lines, `BAND` for the load-tier shading, and `BOX_ALPHA` so a large filled box
+and a single marker carry the same apparent weight. The topology figure does not
+import it: it encodes storage-vs-proxy, not configurations, so it stays
+grey/white.
 
 Fig. 1 keeps the x coordinate fixed within a pair/configuration: the forwarding
 cost per GB is the unit price of the path the configuration chose, not something
@@ -68,6 +78,19 @@ throughput a task achieves varies, which is the vertical spread of the faint dot
 the large marker is their mean and the whisker their standard deviation. The
 horizontal jitter is cosmetic — it separates overlapping dots and must not be
 read as price variance. Colour carries the configuration, marker shape the pair.
+
+Fig. 1 also sketches the efficiency edge of the cloud as a dashed neutral curve
+(`pareto_front` picks the outermost markers, `edge_curve` smooths them and holds
+the line a fixed distance outside). It is a guide to the eye, and three choices
+keep it reading as one:
+
+- It is drawn *past* the markers, not through them, and it crosses no whisker, so
+  it marks the corner the data occupies without claiming that one marker
+  dominates another.
+- It is grey and dashed, not a fourth colour, so it stays structure rather than a
+  series that needs to be identified in the legend.
+- It is derived from the drawn means (`pareto_front`), so re-rendering cannot
+  leave the curve pointing at a marker that has moved.
 
 Fig. 1 is drawn at 6.4 x 4.8 in (`--width`, `--height`) and saved without
 `bbox_inches="tight"`: a tight crop would trim unequal margins off the four sides
@@ -108,7 +131,7 @@ apart from the data:
 
 | Script | Printed |
 | --- | --- |
-| `throughput_cost.py` | that the unit price per pair/configuration comes from the path (not from task variance), dot = one task, whisker = SD of throughput |
+| `throughput_cost.py` | that the unit price per pair/configuration comes from the path (not from task variance), dot = one task, whisker = SD of throughput, and that the dashed curve is a guide to the eye rather than a fit |
 | `stability.py` | run duration, sampling interval, variance window, samples per box (`--duration`, `--interval`, `--window`, `--runs`) and what solid vs hatched means; add `--logy` if the variances span decades |
 | `fairness_throughput.py` | tier length (`--tier-seconds`) and the line key (solid red = Jain on the left axis, dashed black = throughput on the right) |
 

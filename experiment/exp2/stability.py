@@ -14,6 +14,11 @@ Both metrics are in the same unit (Gbps^2), so they share one vertical axis
 instead of two panels; the pairing per configuration is the thing being read,
 and splitting it across panels makes the reader compare across a gutter.
 
+The three columns are SkyFlow and the two single-term ablations of the routing
+weight ``W_e = w_R Q_e + V_R p_e``, so this figure reads as "the weight matters
+for stability, not just for the cost" — the hatched control says the network
+was the same in all three cases.
+
 Sampling model, repeated in the caption: one run lasts ``--duration`` seconds,
 queue lengths are sampled every ``--interval`` seconds, and every
 ``--window``-second block of samples yields one variance value. One run
@@ -86,12 +91,19 @@ GROUP_STEP = 1.0     # distance between configuration centres
 BOX_OFFSET = 0.19    # half-distance between the two boxes of one configuration
 BOX_WIDTH = 0.30
 
+# Columns run full weight first, then the two single-term removals, so the axis
+# reads as an ablation ladder from left to right. Same order as the legend of the
+# throughput-cost figure, so a reader who has seen one already knows the other.
+GROUP_ORDER = ["SkyFlow"] + [cfg for cfg in CONFIGS if cfg != "SkyFlow"]
+
 # Bold tick labels at 9.5 pt: the two long names do not fit side by side on one
-# line under a single axis, so they break at the hyphen and stay full length.
+# line under a single axis, so they break after the term and stay full length.
+# They name the ablation, not a competitor: each one is the composite weight
+# ``W_e = w_R Q_e + V_R p_e`` with that single term removed.
 TICK_LABELS = {
-    "Throughput-Optimal": "Throughput-\nOptimal",
-    "Cost-Optimal": "Cost-\nOptimal",
-    "SkyFlow": "SkyFlow",
+    "Throughput-Optimal": "− price\nterm",
+    "Cost-Optimal": "− queue\nterm",
+    "SkyFlow": "SkyFlow\n(full $W_e$)",
 }
 
 
@@ -129,7 +141,7 @@ def draw_grouped_box(
 ) -> None:
     rng = np.random.default_rng(seed)
 
-    for i, cfg in enumerate(CONFIGS):
+    for i, cfg in enumerate(GROUP_ORDER):
         for j, metric in enumerate(METRICS):
             values = samples.get(metric, {}).get(cfg, [])
             if not values:
@@ -175,16 +187,16 @@ def draw_grouped_box(
                 color=CONFIG_COLORS[cfg], alpha=0.18, linewidths=0, zorder=1,
             )
 
-    ax.set_xticks([i * GROUP_STEP for i in range(len(CONFIGS))])
+    ax.set_xticks([i * GROUP_STEP for i in range(len(GROUP_ORDER))])
     # Bold so the configuration names carry the same weight as the axis titles;
     # the two long names are broken over two lines in TICK_LABELS.
     ax.set_xticklabels(
-        [TICK_LABELS.get(cfg, cfg) for cfg in CONFIGS],
+        [TICK_LABELS.get(cfg, cfg) for cfg in GROUP_ORDER],
         fontsize=9.5, fontweight="bold",
     )
     # Extra side margin: bold names are wider, and the outermost boxes need
     # breathing room from the frame.
-    ax.set_xlim(-0.62, (len(CONFIGS) - 1) * GROUP_STEP + 0.62)
+    ax.set_xlim(-0.62, (len(GROUP_ORDER) - 1) * GROUP_STEP + 0.62)
     ax.set_ylabel("Variance (Gbps$^2$)")
     if logy:
         ax.set_yscale("log")
