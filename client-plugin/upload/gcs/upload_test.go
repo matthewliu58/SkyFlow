@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"client-plugin/util"
+
 	"golang.org/x/time/rate"
 )
 
@@ -35,7 +37,7 @@ func newProxyReceiver(t *testing.T, status int) (*httptest.Server, <-chan captur
 		body, _ := io.ReadAll(r.Body)
 		captured <- capturedRequest{
 			auth: r.Header.Get("Authorization"),
-			hops: r.Header.Get("X-Hops"),
+			hops: r.Header.Get(util.HeaderXHops),
 			body: body,
 		}
 		w.WriteHeader(status)

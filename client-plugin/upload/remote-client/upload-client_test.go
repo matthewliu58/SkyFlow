@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"client-plugin/util"
+
 	"golang.org/x/time/rate"
 )
 
@@ -53,8 +55,8 @@ func newChunkReceiver(t *testing.T, status int) (*httptest.Server, <-chan captur
 			part.Close()
 		}
 		captured <- capturedChunk{
-			fileName:  r.Header.Get("X-File-Name"),
-			chunkName: r.Header.Get("X-Chunk-Name"),
+			fileName:  r.Header.Get(util.HeaderFileName),
+			chunkName: r.Header.Get(util.HeaderChunkName),
 			body:      body,
 		}
 		w.WriteHeader(status)

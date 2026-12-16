@@ -27,7 +27,7 @@ func NewUserRoutingAPIHandler(gm *routing.GraphManager, logger *slog.Logger) *Us
 // GetUserRoute 处理 POST /api/v1/routing
 func (h *UserRoutingAPIHandler) GetUserRoute(c *gin.Context) {
 
-	pre := c.GetHeader("X-Pre")
+	pre := c.GetHeader(util.HeaderPre)
 	if len(pre) <= 0 {
 		pre = util.GenerateRandomLetters(5)
 	}
@@ -41,7 +41,7 @@ func (h *UserRoutingAPIHandler) GetUserRoute(c *gin.Context) {
 	}
 
 	// Parse header information (if present)
-	filename := c.GetHeader("X-File-Name")
+	filename := c.GetHeader(util.HeaderFileName)
 
 	// Parse body JSON
 	var req routing.EndPoints

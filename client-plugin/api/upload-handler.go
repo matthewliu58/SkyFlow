@@ -129,7 +129,7 @@ func buildBypassRouting(hopsParam, rateParam string) (upload.RoutingInfo, bool, 
 func V1ProxyUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		// Generate unique request ID for log tracking
-		logPrefix := c.GetHeader("X-Pre")
+		logPrefix := c.GetHeader(util.HeaderPre)
 		if len(logPrefix) <= 0 {
 			logPrefix = util.GenerateRandomLetters(5)
 		}
@@ -202,7 +202,7 @@ func getRoutingInfoFromServiceControlPlane(uploadInfo base.UploadStruct, logPref
 	// Set request headers
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(util.HeaderFileName, uploadInfo.File.NewFileName)
-	req.Header.Set("X-Pre", logPrefix)
+	req.Header.Set(util.HeaderPre, logPrefix)
 
 	// Send request to service B
 	client := &http.Client{Timeout: 10 * time.Second}

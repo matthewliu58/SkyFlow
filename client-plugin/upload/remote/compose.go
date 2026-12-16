@@ -75,7 +75,7 @@ func (c *Compose) ComposeFile(ctx context.Context,
 
 	// 3. Set request headers
 	// Set final file name
-	req.Header.Set("X-File-Name", finalFileName)
+	req.Header.Set(util.HeaderFileName, finalFileName)
 	// Set chunk names list (comma separated)
 	//req.Header.Set(HeaderChunkNames, strings.Join(chunkNames, ","))
 	// Set whether to delete chunks

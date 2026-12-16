@@ -318,7 +318,7 @@ func ProcessLargeFileUpload(ctx context.Context, directMode bool, largeFile Larg
 			}
 
 			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("X-Pre", logPrefix)
+			req.Header.Set(util.HeaderPre, logPrefix)
 			//token, err := util.GetGCPShortToken(context.Background(), config.Current.GCPServiceAccount, logPrefix, logger)
 			//if err != nil {
 			//	mu.Lock()

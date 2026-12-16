@@ -7,10 +7,14 @@ const (
 	LocalDisk  = "local-disk"
 )
 
+// Request headers shared with control-plane and data-proxy. Keep every wire
+// header name in this block so they are defined in one place.
 const (
-	HeaderFileName         = "X-File-Name"  // Final merged file name
-	HeaderFileSize         = "X-File-Size"  // Chunk size
-	HeaderChunkName        = "X-Chunk-Name" // Custom name for single chunk
+	HeaderPre              = "X-Pre"         // Request tracing id
+	HeaderFileName         = "X-File-Name"   // Final merged file name
+	HeaderFileSize         = "X-File-Size"   // Chunk size
+	HeaderChunkName        = "X-Chunk-Name"  // Custom name for single chunk
+	HeaderChunkNames       = "X-Chunk-Names" // Comma-separated chunk name list (merge order)
 	HeaderXHops            = "X-Hops"
 	HeaderXChunkIndex      = "X-Chunk-Index"
 	HeaderXRateLimitEnable = "X-Rate-Limit-Enable"

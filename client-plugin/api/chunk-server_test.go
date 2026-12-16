@@ -54,7 +54,7 @@ func doUpload(t *testing.T, r *gin.Engine, finalName, chunkName string, content 
 		req.Header.Set(util.HeaderFileName, finalName)
 	}
 	if chunkName != "" {
-		req.Header.Set(HeaderChunkName, chunkName)
+		req.Header.Set(util.HeaderChunkName, chunkName)
 	}
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)

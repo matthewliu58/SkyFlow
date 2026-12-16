@@ -165,7 +165,7 @@ func (u *Upload) UploadFile(
 	req.ContentLength = contentLength
 
 	// Proxy headers
-	req.Header.Set("X-Pre", logPrefix)
+	req.Header.Set(util.HeaderPre, logPrefix)
 	req.Header.Set(util.HeaderXHops, hops)
 	req.Header.Set(util.HeaderXChunkIndex, "1")
 	req.Header.Set(util.HeaderXRateLimitEnable, "true")

@@ -2,18 +2,13 @@ package api
 
 import (
 	"client-plugin/util"
-	"github.com/gin-gonic/gin"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
-)
 
-// Core header constants
-const (
-	HeaderChunkName  = "X-Chunk-Name"  // Custom name for a single chunk
-	HeaderChunkNames = "X-Chunk-Names" // Comma-separated chunk name list (merge order)
+	"github.com/gin-gonic/gin"
 )
 
 // ChunkMergeConfig chunk merge configuration (adapted to sender-specified rules)
@@ -32,13 +27,13 @@ func ChunkUploadHandler(logger *slog.Logger) gin.HandlerFunc {
 
 		// 1. Get header parameters
 		finalFileName := c.GetHeader(util.HeaderFileName)
-		chunkName := c.GetHeader(HeaderChunkName)
+		chunkName := c.GetHeader(util.HeaderChunkName)
 		if finalFileName == "" || chunkName == "" {
 			logger.Error("ChunkUploadHandler missing header", slog.String("pre", logPrefix),
 				slog.String("finalFileName", finalFileName),
 				slog.String("chunkName", chunkName))
 			c.JSON(http.StatusBadRequest, gin.H{
-				"error": "Missing required headers: " + util.HeaderFileName + "/" + HeaderChunkName,
+				"error": "Missing required headers: " + util.HeaderFileName + "/" + util.HeaderChunkName,
 			})
 			return
 		}
@@ -108,7 +103,7 @@ func ChunkMergeHandler(logger *slog.Logger) gin.HandlerFunc {
 			logger.Error("ChunkMergeHandler missing header",
 				slog.String("pre", logPrefix), slog.Any("req", req))
 			c.JSON(http.StatusBadRequest, gin.H{
-				"error": "Missing required headers: " + util.HeaderFileName + "/" + HeaderChunkNames,
+				"error": "Missing required headers: " + util.HeaderFileName + "/" + util.HeaderChunkNames,
 			})
 			return
 		}
@@ -117,7 +112,7 @@ func ChunkMergeHandler(logger *slog.Logger) gin.HandlerFunc {
 		chunkNames := req.ChunkNames
 		if len(chunkNames) == 0 {
 			logger.Error("ChunkMergeHandler empty chunk list", slog.String("pre", logPrefix))
-			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid " + HeaderChunkNames + ": empty chunk list"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid " + util.HeaderChunkNames + ": empty chunk list"})
 			return
 		}
 

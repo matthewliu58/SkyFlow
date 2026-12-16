@@ -122,7 +122,7 @@ func (u *Upload) UploadFile(
 	// ---------------------- 4. Parse hops and construct URL ----------------------
 	hopList := strings.Split(hops, ",")
 	if len(hopList) == 0 {
-		err := fmt.Errorf("invalid X-Hops: %s (split empty)", hops)
+		err := fmt.Errorf("invalid %s: %s (split empty)", util.HeaderXHops, hops)
 		logger.Error("parse hops failed", slog.String("pre", logPrefix), slog.Any("err", err))
 		return err
 	}

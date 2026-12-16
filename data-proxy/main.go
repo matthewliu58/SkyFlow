@@ -23,10 +23,6 @@ import (
 )
 
 const (
-	HeaderHops      = "x-hops"
-	HeaderIndex     = "x-index"
-	HeaderDestType  = "X-Dest-Type"
-	RemoteDisk      = "remote-disk"
 	DefaultIndex    = "1"
 	ServerErrorCode = 503
 )
@@ -157,13 +153,13 @@ func getClient(target string, scheme string) *http.Client {
 func handler(logger *slog.Logger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 
-		pre := r.Header.Get("X-Pre")
+		pre := r.Header.Get(util.HeaderPre)
 		if len(pre) <= 0 {
 			pre = util.GenerateRandomLetters(5)
 		}
 
-		hopsStr := r.Header.Get(HeaderHops)
-		indexStr := r.Header.Get(HeaderIndex)
+		hopsStr := r.Header.Get(util.HeaderHops)
+		indexStr := r.Header.Get(util.HeaderIndex)
 		if indexStr == "" {
 			indexStr = DefaultIndex
 		}
@@ -181,8 +177,8 @@ func handler(logger *slog.Logger) http.HandlerFunc {
 		)
 
 		if hopsLen == 0 {
-			http.Error(w, "Missing x-hops header", http.StatusBadRequest)
-			logger.Warn("Missing x-hops header", slog.String("pre", pre))
+			http.Error(w, "Missing "+util.HeaderHops+" header", http.StatusBadRequest)
+			logger.Warn("Missing "+util.HeaderHops+" header", slog.String("pre", pre))
 			return
 		}
 
@@ -208,8 +204,8 @@ func handler(logger *slog.Logger) http.HandlerFunc {
 		method := r.Method
 		// Last hop logic
 		if newIndex == len(hops) {
-			sourceType := r.Header.Get(HeaderDestType)
-			if sourceType != RemoteDisk {
+			sourceType := r.Header.Get(util.HeaderDestType)
+			if sourceType != util.RemoteDisk {
 				scheme = "https"
 				method = "PUT"
 			}
@@ -228,7 +224,7 @@ func handler(logger *slog.Logger) http.HandlerFunc {
 			return
 		}
 		req.Header = r.Header.Clone()
-		req.Header.Set(HeaderIndex, strconv.Itoa(newIndex))
+		req.Header.Set(util.HeaderIndex, strconv.Itoa(newIndex))
 
 		logger.Info("Forwarded request headers", slog.String("pre", pre), slog.Any("header", req.Header))
 

@@ -218,7 +218,7 @@ func TestV1ProxyUploadHandler(t *testing.T) {
 
 	us := localToRemoteUpload(dir, "src.bin", "dst.bin",
 		"http://placeholder.invalid/api/v1/proxy/upload", mergeSrv.URL)
-	w := postJSON(t, r, "/api/v1/proxy/upload", us, map[string]string{"X-Pre": "tpre"})
+	w := postJSON(t, r, "/api/v1/proxy/upload", us, map[string]string{util.HeaderPre: "tpre"})
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
