@@ -44,7 +44,9 @@ Rules that apply to every case:
    than `ChunkExpireTime` (2 min) until `UploadTimeout` (30 min) expires, so a hop
    that refuses connections looks like "curl hangs with no output" for up to
    30 minutes instead of failing fast. **Probe the first hop before triggering**
-   (`curl -s -o /dev/null -w '%{http_code}\n' http://<HOP>/health`).
+   (`curl -s -o /dev/null -w '%{http_code}\n' http://<HOP>/health`). A chunk a
+   worker still owns is never re-queued, however long it takes: only a chunk the
+   transport already failed becomes eligible again.
 
 ---
 

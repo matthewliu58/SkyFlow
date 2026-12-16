@@ -1,11 +1,11 @@
 package s3
 
 import (
+	"client-plugin/util"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -287,18 +287,9 @@ func (m *MultipartCompose) totalSize(ctx context.Context, parts []string) (int64
 func (m *MultipartCompose) newClient(ctx context.Context) (*s3.Client, error) {
 	// No http.Client.Timeout: it bounds the whole request including the body,
 	// and a server-side copy of a 2 GiB chunk must be allowed to finish. The
-	// copy is bounded by the response-header wait below plus the caller's
-	// context (UploadTimeout).
-	httpClient := &http.Client{
-		Transport: &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: multipartRequestTimeout,
-		},
-	}
+	// server only answers once the copy is done, so the budget belongs to the
+	// response-header wait; the caller's context (UploadTimeout) bounds the rest.
+	httpClient := util.NewLongRunningHTTPClient(multipartRequestTimeout)
 
 	loadOpts := []func(*config.LoadOptions) error{
 		config.WithRegion(m.region),

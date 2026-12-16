@@ -27,9 +27,13 @@ func ProxyUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops string
 	chunk, _ := chunkVal.(*split.ChunkState)
 
 	startTime := time.Now()
+	var attempt int
 	withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
 		c.LastSend = startTime
 		c.Acked = int(ChunkStatusTransferring)
+		c.InFlight = true
+		c.Attempt++
+		attempt = c.Attempt
 	})
 	logger.Info("set chunk initial state", slog.String("pre", logPrefix), slog.String("index", task.Index),
 		slog.Int("acked", int(ChunkStatusTransferring)))
@@ -38,10 +42,22 @@ func ProxyUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops string
 	var finalErr error
 	defer func() {
 		if finalErr != nil {
+			stale := false
 			withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+				if c.Attempt != attempt {
+					stale = true // a newer attempt owns the chunk, keep its state
+					return
+				}
 				c.LastSend = startTime
 				c.Acked = int(ChunkStatusTransferFailed)
+				c.InFlight = false
 			})
+			if stale {
+				logger.Warn("stale attempt failed, state left to the current owner",
+					slog.String("pre", logPrefix), slog.String("index", task.Index),
+					slog.Int("attempt", attempt), slog.Any("err", finalErr))
+				return
+			}
 			logger.Error("chunk transfer failed, marked as failed", slog.String("pre", logPrefix),
 				slog.String("index", task.Index), slog.Any("err", finalErr))
 		}
@@ -84,8 +100,9 @@ func ProxyUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops string
 	}
 
 	if fileOps.UploadFile == nil {
+		finalErr = fmt.Errorf("%w: UploadFile is nil", ErrInterfaceNotImplemented)
 		logger.Error("UploadFile is nil", slog.String("pre", logPrefix))
-		return fmt.Errorf("%w: UploadFile is nil", ErrInterfaceNotImplemented)
+		return finalErr
 	}
 
 	logger.Info("Download success, _Time", slog.String("pre", logPrefix), slog.String("objectName", task.ObjectName))
@@ -117,10 +134,21 @@ func ProxyUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops string
 	default:
 	}
 
+	stale := false
 	withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+		if c.Attempt != attempt {
+			stale = true // a newer attempt owns the chunk, keep its state
+			return
+		}
 		c.LastSend = startTime
 		c.Acked = int(ChunkStatusCompleted)
+		c.InFlight = false
 	})
+	if stale {
+		logger.Warn("stale attempt succeeded, state left to the current owner",
+			slog.String("pre", logPrefix), slog.String("index", task.Index), slog.Int("attempt", attempt))
+		return nil
+	}
 	logger.Info("Chunk transfer success", slog.String("pre", logPrefix), slog.String("index", task.Index),
 		slog.Duration("elapsed", time.Since(startTime)), slog.Int64("bytes", length),
 		slog.Float64("chunkMbps", throughputMbps(length, uploadElapsed)))

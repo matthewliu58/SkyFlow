@@ -17,6 +17,8 @@ type ChunkState struct {
 	Size        int64 // Length
 	LastSend    time.Time
 	Acked       int
+	InFlight    bool // A worker owns this chunk right now; never resubmit it
+	Attempt     int  // Generation counter, bumped by every worker that claims it
 }
 
 func SplitFilebyRange(size int64, start, length int64, fileName, newFileName string, noSplit bool, chunks *util.SafeMap,

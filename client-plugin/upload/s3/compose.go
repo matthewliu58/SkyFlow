@@ -1,15 +1,13 @@
 package s3
 
 import (
+	"client-plugin/util"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -275,18 +273,9 @@ func (c *Compose) ComposeFile(
 func (u *Compose) initS3Client(ctx context.Context) (*s3.Client, error) {
 	// No http.Client.Timeout: it bounds the whole request including the body,
 	// so merging multi-gigabyte parts would be aborted mid-transfer. The body
-	// is bounded by the caller's context (UploadTimeout); the per-phase
-	// transport timeouts below still cover dial, TLS and response headers.
-	httpClient := &http.Client{
-		Transport: &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
-		},
-	}
+	// is bounded by the caller's context (UploadTimeout) and by a per-socket
+	// stall budget, so a peer that stops sending data still fails fast.
+	httpClient := util.NewStreamingHTTPClient(util.StreamStallTimeout)
 
 	// Basic config
 	loadOpts := []func(*config.LoadOptions) error{

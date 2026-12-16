@@ -2,15 +2,13 @@ package s3client
 
 import (
 	"client-plugin/ratelimit"
+	"client-plugin/util"
 	"context"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"golang.org/x/time/rate"
 
@@ -176,18 +174,9 @@ func wrapUploadBody(ctx context.Context, r io.Reader, rateLimiter *rate.Limiter)
 func (u *Upload) initS3Client(ctx context.Context) (*s3.Client, error) {
 	// No http.Client.Timeout: it bounds the whole request including the body,
 	// so a healthy 2 GiB chunk upload would be aborted mid-transfer. The body
-	// is bounded by the caller's context (UploadTimeout); the per-phase
-	// transport timeouts below still cover dial, TLS and response headers.
-	httpClient := &http.Client{
-		Transport: &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
-		},
-	}
+	// is bounded by the caller's context (UploadTimeout) and by a per-socket
+	// stall budget, so a peer that stops reading data still fails fast.
+	httpClient := util.NewStreamingHTTPClient(util.StreamStallTimeout)
 
 	// Basic config
 	loadOpts := []func(*config.LoadOptions) error{

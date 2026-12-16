@@ -118,7 +118,12 @@ func handleLargeUpload(c *gin.Context, directMode bool, logPrefix string, logger
 		}
 		// Merge into the destination name: chunks are named after NewFileName,
 		// consistent with ChunkEventLoop in the normal upload flow.
-		err := fileOps.ComposeFile.ComposeFile(ctx, up.File.NewFileName, list, logPrefix, logger)
+		// The merge gets its own clock: LargeFileUploadTimeout is spent on the
+		// fan-out transfer, and a merge that starts with seconds to spare must
+		// not fail after all the bandwidth was paid for.
+		mergeCtx, cancelMerge := util.NewMergeContext(ctx)
+		defer cancelMerge()
+		err := fileOps.ComposeFile.ComposeFile(mergeCtx, up.File.NewFileName, list, logPrefix, logger)
 		if err != nil {
 			handleError(c, logger, logPrefix, http.StatusInternalServerError, "ComposeFile failed", err)
 			return

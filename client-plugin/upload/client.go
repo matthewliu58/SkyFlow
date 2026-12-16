@@ -32,9 +32,13 @@ func DirectUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops strin
 
 	// Initial state: mark as transferring (guarded by SafeMap lock)
 	startTime := time.Now()
+	var attempt int
 	withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
 		c.LastSend = startTime
 		c.Acked = int(ChunkStatusTransferring)
+		c.InFlight = true
+		c.Attempt++
+		attempt = c.Attempt
 	})
 	logger.Info("set chunk initial state", slog.String("pre", logPrefix),
 		slog.String("index", task.Index), slog.Int("acked", int(ChunkStatusTransferring)))
@@ -44,10 +48,22 @@ func DirectUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops strin
 	defer func() {
 		if finalErr != nil {
 			// On error: update status to failed
+			stale := false
 			withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+				if c.Attempt != attempt {
+					stale = true // a newer attempt owns the chunk, keep its state
+					return
+				}
 				c.LastSend = startTime
 				c.Acked = int(ChunkStatusTransferFailed)
+				c.InFlight = false
 			})
+			if stale {
+				logger.Warn("stale attempt failed, state left to the current owner",
+					slog.String("pre", logPrefix), slog.String("index", task.Index),
+					slog.Int("attempt", attempt), slog.Any("err", finalErr))
+				return
+			}
 			logger.Error("chunk transfer failed, marked as failed", slog.String("pre", logPrefix),
 				slog.String("index", task.Index), slog.Any("err", finalErr))
 		}
@@ -93,8 +109,9 @@ func DirectUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops strin
 	}
 
 	if fileOps.UploadFile == nil {
+		finalErr = fmt.Errorf("%w: UploadFile is nil", ErrInterfaceNotImplemented)
 		logger.Error("UploadFile is nil", slog.String("pre", logPrefix))
-		return fmt.Errorf("%w: UploadFile is nil", ErrInterfaceNotImplemented)
+		return finalErr
 	}
 	err = fileOps.UploadFile.UploadFile(ctx, task.ObjectName, length, hops, rateLimiter, reader, inMemory, logPrefix, logger)
 	if err != nil {
@@ -117,10 +134,21 @@ func DirectUpload(fileOps base.FileOperateInterfaces, task ChunkTask, hops strin
 	default:
 	}
 
+	stale := false
 	withChunk(task.Chunks, task.Index, func(c *split.ChunkState) {
+		if c.Attempt != attempt {
+			stale = true // a newer attempt owns the chunk, keep its state
+			return
+		}
 		c.LastSend = startTime
 		c.Acked = int(ChunkStatusCompleted)
+		c.InFlight = false
 	})
+	if stale {
+		logger.Warn("stale attempt succeeded, state left to the current owner",
+			slog.String("pre", logPrefix), slog.String("index", task.Index), slog.Int("attempt", attempt))
+		return nil
+	}
 	logger.Info("chunk transfer success, marked as completed", slog.String("pre", logPrefix),
 		slog.String("index", task.Index))
 

@@ -85,8 +85,8 @@ func (c *Compose) ComposeFile(ctx context.Context,
 
 	// 4. Create HTTP client and send request
 	// No http.Client.Timeout: it bounds the whole request, and the server only
-	// answers once the merge is done.
-	client := &http.Client{}
+	// answers once the merge is done, so the budget belongs to the header wait.
+	client := util.NewLongRunningHTTPClient(util.MergeTimeout)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to send request: %v", err)

@@ -161,8 +161,9 @@ func (u *Upload) UploadFile(
 	// 6. Configure HTTP client (adapt to Linux keep-alive/timeout, preserve original logic)
 	// No http.Client.Timeout: it bounds the whole request including the body,
 	// so a healthy 2 GiB chunk upload would be aborted mid-transfer. The body
-	// is bounded by the request context (UploadTimeout).
-	client := &http.Client{}
+	// is bounded by the request context (UploadTimeout) and by a per-socket
+	// stall budget, so a server that stops reading data still fails fast.
+	client := util.NewStreamingHTTPClient(util.StreamStallTimeout)
 
 	// 7. Send request (preserve original logic)
 	resp, err := client.Do(httpReq)

@@ -183,8 +183,9 @@ func CollectExpiredChunks(
 		var c *split.ChunkState
 		var status ChunkStatus
 		var lastSend time.Time
+		var inFlight bool
 		withChunk(s, key, func(cs *split.ChunkState) {
-			c, status, lastSend = cs, ChunkStatus(cs.Acked), cs.LastSend
+			c, status, lastSend, inFlight = cs, ChunkStatus(cs.Acked), cs.LastSend, cs.InFlight
 		})
 		if c == nil {
 			continue
@@ -199,6 +200,12 @@ func CollectExpiredChunks(
 
 		if status == ChunkStatusTransferring || status == ChunkStatusTransferFailed {
 			finished = false // If any is not acked, it's not finished
+			if inFlight {
+				// A worker still owns the chunk: expiring it would start a
+				// second upload of the same object. A stalled transfer is the
+				// transport's job to fail, not the checker's.
+				continue
+			}
 			if !lastSend.IsZero() && now.Sub(lastSend) > expire {
 				expired[c.Index] = c
 			}
@@ -401,7 +408,12 @@ func ChunkEventLoop(ctx context.Context, fileOps base.FileOperateInterfaces, upl
 					done <- fmt.Errorf("%w: ComposeFile is nil", ErrInterfaceNotImplemented)
 					return
 				}
-				if err := fileOps.ComposeFile.ComposeFile(ctx, upload.File.NewFileName, parts, logPrefix, logger); err != nil {
+				// The merge gets its own clock: the upload budget is spent on
+				// transferring chunks, and a merge that starts with seconds to
+				// spare must not fail after all the bandwidth was paid for.
+				mergeCtx, cancelMerge := util.NewMergeContext(ctx)
+				defer cancelMerge()
+				if err := fileOps.ComposeFile.ComposeFile(mergeCtx, upload.File.NewFileName, parts, logPrefix, logger); err != nil {
 					logger.Error("Compose failed", slog.String("pre", logPrefix),
 						slog.String("fileName", upload.File.NewFileName), slog.Any("err", err))
 					done <- fmt.Errorf("compose %s failed: %w", upload.File.NewFileName, err)
@@ -461,13 +473,14 @@ func StartChunkSubmitLoop(
 
 		var status ChunkStatus
 		var index, objectName string
+		var inFlight bool
 		withChunk(chunks, key, func(c *split.ChunkState) {
-			status, index, objectName = ChunkStatus(c.Acked), c.Index, c.ObjectName
+			status, index, objectName, inFlight = ChunkStatus(c.Acked), c.Index, c.ObjectName, c.InFlight
 		})
 
 		// Use enum to check status
 		if resubmit {
-			if _, ok := resubmitIndexes[index]; !ok || status == ChunkStatusCompleted {
+			if _, ok := resubmitIndexes[index]; !ok || status == ChunkStatusCompleted || inFlight {
 				continue
 			}
 		} else {
