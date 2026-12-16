@@ -38,7 +38,7 @@ const (
 	QueueBufferSize         = 100
 	CheckInterval           = 2 * time.Second  // Chunk timeout check interval
 	ChunkExpireTime         = 2 * time.Minute  // Chunk expire retransmission threshold
-	UploadTimeout           = 20 * time.Minute // Overall upload timeout duration
+	UploadTimeout           = 30 * time.Minute // Overall upload timeout duration
 	TaskSubmitRetryInterval = 1 * time.Second
 	ChunkSubmitDelay        = 100 * time.Millisecond
 	//ChunkSizeInMemory       = 512 * 1024 * 1024 // 512MB

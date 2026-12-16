@@ -41,9 +41,9 @@ Rules that apply to every case:
    received", never "bad JSON" — malformed JSON reports
    `invalid character ... looking for beginning of value` instead.
 8. A failed chunk is retried, not fatal. The checker re-queues every chunk older
-   than `ChunkExpireTime` (2 min) until `UploadTimeout` (20 min) expires, so a hop
+   than `ChunkExpireTime` (2 min) until `UploadTimeout` (30 min) expires, so a hop
    that refuses connections looks like "curl hangs with no output" for up to
-   20 minutes instead of failing fast. **Probe the first hop before triggering**
+   30 minutes instead of failing fast. **Probe the first hop before triggering**
    (`curl -s -o /dev/null -w '%{http_code}\n' http://<HOP>/health`).
 
 ---
@@ -668,7 +668,7 @@ the compose caveat from 2.5.
 | relay log shows `current_index=2` on the first request | a stale `x-index` header was injected upstream | nothing between client and data-proxy may rewrite `x-index` |
 | `403 SignatureDoesNotMatch` | last hop host differs from `dest.interface.endpoint` host | keep both identical |
 | `{"error":"Failed to parse request body: EOF"}` | curl sent an empty body because the payload path was wrong | `cd` into the payload directory or use `--data-binary @/abs/path/payload.json` (Conventions rule 7) |
-| curl prints nothing for ~20 minutes, then errors | chunks fail and are retried until `UploadTimeout` expires, not fail-fast | read the client log: `chunk transfer failed` carries the real cause |
+| curl prints nothing for ~30 minutes, then errors | chunks fail and are retried until `UploadTimeout` expires, not fail-fast | read the client log: `chunk transfer failed` carries the real cause |
 
 What a dead first hop looks like on the client (`log/app.log`), trace ID and
 object names sanitized:
@@ -681,7 +681,7 @@ object names sanitized:
 ... level=ERROR msg="handle task" pre=abc12 worker=0 err="... connection refused"
 
 # ~2 minutes later the checker re-queues every chunk and the loop repeats,
-# so `curl` stays silent until UploadTimeout (20 min) fires
+# so `curl` stays silent until UploadTimeout (30 min) fires
 ... level=WARN msg="Chunk checker detect expired chunks" pre=abc12 expired_indexes="map[0:... 7:...]"
 ... level=WARN msg=ChunkExpired pre=abc12 indexes="map[0:... 7:...]"
 ... level=INFO msg=StartChunkSubmitLoop pre=abc12 fileName=demo/test_1g.bin
@@ -724,7 +724,7 @@ time curl -sS -X POST \
 ```
 
 Use 128 MiB (`rate=50` → ≈20 s) or 256 MiB (`rate=50` → ≈41 s). Both finish well
-inside `UploadTimeout = 20min`.
+inside `UploadTimeout = 30min`.
 
 ### 5.3 Verification
 
@@ -762,7 +762,7 @@ MB/s after the first second of burst.
 |---|---|---|
 | nothing changes vs `rate=0` | `RateLimitEnabled` still `false`, or not rebuilt | flip it and `go build` |
 | 64 MiB file never slows down | `rate=1000` → 125 MB burst covers the whole file | lower `rate` |
-| `ErrUploadTimeout` after 20 min | `rate` too low for the file size | lower the file size or raise `rate` |
+| `ErrUploadTimeout` after 30 min | `rate` too low for the file size | lower the file size or raise `rate` |
 | `avgMbps ≈ rate × 10` | one bucket per worker | check `TestWorkerPoolSharedLimiterPerPath` |
 | direct upload unaffected | direct path has no `rate` at all | use the proxy path |
 
