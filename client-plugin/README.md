@@ -55,7 +55,7 @@ in `RoutingInfo`; `Rate <= 0` stays unthrottled.
 Prerequisite: `RateLimitEnabled = true` **and a rebuilt binary**. With the switch
 off, `?rate=` is silently inert — nothing in the log will change.
 
-1. Pick a file and a rate that finish well inside `UploadTimeout` (5 min), with a
+1. Pick a file and a rate that finish well inside `UploadTimeout` (20 min), with a
 burst much smaller than the file. Burst is one second of budget and starts out
 full:
 
@@ -65,8 +65,10 @@ full:
    | 128 MiB | 100 | 12.5 MB | ≈10 s |
    | 256 MiB | 50 | 6.25 MB | ≈41 s |
 
-   Two traps: 1 GiB at `rate=10` needs ≈860 s and dies on the upload timeout; and
-   `rate=1000` yields a 125 MB burst, so a 64 MiB file is never throttled at all.
+   Two traps: 1 GiB at `rate=10` needs ≈860 s, which fits inside the 20 min
+   `UploadTimeout` but leaves little headroom (`rate=5` needs ≈29 min and dies on
+   it); and `rate=1000` yields a 125 MB burst, so a 64 MiB file is never
+   throttled at all.
 
 2. Run the same payload twice, changing **only** `rate` (path and destination must
 be identical):
