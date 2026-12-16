@@ -12,12 +12,6 @@ import (
 	"time"
 )
 
-// mergeRequestTimeout bounds one chunk-merge call. The remote node answers
-// only after the merge is finished, and merging a 100 GiB file takes minutes,
-// so this covers the response header wait and the per-operation stall budget
-// (see util.NewLongRunningHTTPClient) rather than a fixed 10s total timeout.
-const mergeRequestTimeout = 30 * time.Minute
-
 type Compose struct {
 	serverURL    string
 	deleteChunks bool
@@ -72,7 +66,7 @@ func (c *Compose) ComposeFile(ctx context.Context,
 	b, _ := json.Marshal(mergeReq)
 
 	// 2. Build request (chunk merge API doesn't need request body, params in Header)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.serverURL, bytes.NewReader(b))
+	req, err := http.NewRequest("POST", c.serverURL, bytes.NewReader(b))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %v", err)
 	}
@@ -88,7 +82,7 @@ func (c *Compose) ComposeFile(ctx context.Context,
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 
 	// 4. Create HTTP client and send request
-	client := util.NewLongRunningHTTPClient(mergeRequestTimeout)
+	client := &http.Client{Timeout: 10 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to send request: %v", err)
