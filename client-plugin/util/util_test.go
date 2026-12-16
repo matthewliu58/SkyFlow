@@ -14,7 +14,7 @@ func testLogger() *slog.Logger {
 
 func TestAutoSelectChunkSize(t *testing.T) {
 	const minChunk = 64 << 20
-	const maxChunk = 2 << 30
+	const maxChunk = 512 << 20
 
 	cases := []struct {
 		name string
@@ -25,6 +25,7 @@ func TestAutoSelectChunkSize(t *testing.T) {
 		{"negative", -100, minChunk},
 		{"small file", 1 << 20, minChunk},
 		{"640MB", 640 << 20, minChunk},
+		{"100GB capped", 100 << 30, maxChunk},
 		{"1TB capped", 1 << 40, maxChunk},
 	}
 	for _, tc := range cases {
@@ -35,7 +36,7 @@ func TestAutoSelectChunkSize(t *testing.T) {
 		})
 	}
 
-	// Property: result is always a power of 2 within [64MB, 2GB]
+	// Property: result is always a power of 2 within [64MB, 512MB]
 	for _, size := range []int64{1, 1 << 20, 100 << 20, 1 << 30, 10 << 30, 100 << 30, 1 << 40} {
 		got := AutoSelectChunkSize(size)
 		if got < minChunk || got > maxChunk {
@@ -54,7 +55,7 @@ func TestAutoSelectBs(t *testing.T) {
 	}{
 		{0, "64M"},
 		{1 << 20, "64M"},
-		{1 << 40, "2G"},
+		{1 << 40, "512M"},
 	}
 	for _, tc := range cases {
 		if got := AutoSelectBs(tc.size); got != tc.want {

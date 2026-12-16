@@ -37,7 +37,7 @@ const (
 	maxMultipartParts = 10000
 	// multipartRequestTimeout bounds a single CreateMultipartUpload,
 	// UploadPartCopy, CompleteMultipartUpload or AbortMultipartUpload call.
-	// Server-side copies of a 2 GiB chunk need far more headroom than the 30s
+	// Server-side copies of a 512 MiB chunk need far more headroom than the 30s
 	// used by the legacy merge client. It is applied to the response-header
 	// wait, not to http.Client.Timeout: the server only answers once the copy
 	// is done, so a client-side total timeout would abort a healthy copy.
@@ -146,7 +146,7 @@ func (m *MultipartCompose) ComposeFile(
 		return nil
 	case 1:
 		// A single chunk comes from AutoSelectChunkSize, which never exceeds
-		// 2 GiB, so the legacy CopyObject path is always inside its limit.
+		// 512 MiB, so the legacy CopyObject path is always inside its limit.
 		return m.Compose.ComposeFile(ctx, objectName, parts, logPrefix, logger)
 	}
 	if len(parts) > maxMultipartParts {
@@ -283,10 +283,10 @@ func (m *MultipartCompose) totalSize(ctx context.Context, parts []string) (int64
 }
 
 // newClient builds a dedicated S3 client: the legacy 30s client in compose.go is
-// too tight for server-side copies of multi-gigabyte chunks.
+// too tight for server-side copies of a 512 MiB chunk.
 func (m *MultipartCompose) newClient(ctx context.Context) (*s3.Client, error) {
 	// No http.Client.Timeout: it bounds the whole request including the body,
-	// and a server-side copy of a 2 GiB chunk must be allowed to finish. The
+	// and a server-side copy of a 512 MiB chunk must be allowed to finish. The
 	// server only answers once the copy is done, so the budget belongs to the
 	// response-header wait; the caller's context (UploadTimeout) bounds the rest.
 	httpClient := util.NewLongRunningHTTPClient(multipartRequestTimeout)

@@ -29,7 +29,10 @@ func GenerateRandomLetters(length int) string {
 	return result
 }
 
-// AutoSelectChunkSize Auto-select optimal chunk size: ~10 parts + aligned to power of 2 + min 64MB / max 2GB
+// AutoSelectChunkSize Auto-select optimal chunk size: ~10 parts + aligned to power of 2 + min 64MB / max 512MB.
+// The cap is deliberately small: a failed chunk is re-uploaded in full, so a
+// 2 GiB part wastes four times the bandwidth of a 512 MiB one and leaves a much
+// longer tail when the last parts start late. 100 GB now splits into 200 parts.
 func AutoSelectChunkSize(totalSize int64) int64 {
 	if totalSize <= 0 {
 		return 64 << 20
@@ -44,9 +47,9 @@ func AutoSelectChunkSize(totalSize int64) int64 {
 		chunkSize = 1 << bits.Len64(uint64(chunkSize)-1)
 	}
 
-	// 3. Finally limit range: min 64MB, max 2GB
-	const minChunk = 64 << 20 // 64MB
-	const maxChunk = 2 << 30  // 2GB
+	// 3. Finally limit range: min 64MB, max 512MB
+	const minChunk = 64 << 20  // 64MB
+	const maxChunk = 512 << 20 // 512MB
 
 	if chunkSize < minChunk {
 		return minChunk

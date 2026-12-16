@@ -173,7 +173,7 @@ func wrapUploadBody(ctx context.Context, r io.Reader, rateLimiter *rate.Limiter)
 // initS3Client initializes S3 client (with timeout config)
 func (u *Upload) initS3Client(ctx context.Context) (*s3.Client, error) {
 	// No http.Client.Timeout: it bounds the whole request including the body,
-	// so a healthy 2 GiB chunk upload would be aborted mid-transfer. The body
+	// so a healthy 512 MiB chunk upload would be aborted mid-transfer. The body
 	// is bounded by the caller's context (UploadTimeout) and by a per-socket
 	// stall budget, so a peer that stops reading data still fails fast.
 	httpClient := util.NewStreamingHTTPClient(util.StreamStallTimeout)

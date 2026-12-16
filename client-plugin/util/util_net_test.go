@@ -49,6 +49,8 @@ func TestGetPublicIP(t *testing.T) {
 	}
 }
 
+// The 1G and 2G branches of AutoSelectBs are unreachable now that
+// AutoSelectChunkSize caps at 512MB; these sizes all clamp to 512M.
 func TestAutoSelectBsAllBranches(t *testing.T) {
 	cases := []struct {
 		size int64
@@ -57,8 +59,8 @@ func TestAutoSelectBsAllBranches(t *testing.T) {
 		{1280 << 20, "128M"},
 		{2560 << 20, "256M"},
 		{5 << 30, "512M"},
-		{10 << 30, "1G"},
-		{40 << 30, "2G"},
+		{10 << 30, "512M"},
+		{40 << 30, "512M"},
 	}
 	for _, tc := range cases {
 		if got := AutoSelectBs(tc.size); got != tc.want {

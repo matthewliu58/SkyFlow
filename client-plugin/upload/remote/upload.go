@@ -148,7 +148,7 @@ func (u *Upload) UploadFile(
 
 	// 发送请求
 	// No http.Client.Timeout: it bounds the whole request including the body,
-	// so a healthy 2 GiB chunk upload would be aborted mid-transfer. The body
+	// so a healthy 512 MiB chunk upload would be aborted mid-transfer. The body
 	// is bounded by the request context (UploadTimeout) and by a per-socket
 	// stall budget, so a proxy that stops reading data still fails fast.
 	client := util.NewStreamingHTTPClient(util.StreamStallTimeout)

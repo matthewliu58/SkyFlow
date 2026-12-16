@@ -10,7 +10,7 @@ import (
 // StreamStallTimeout bounds how long a single socket read or write may block
 // before the transfer counts as stalled. A total http.Client.Timeout cannot be
 // used on the data path: it bounds the whole request including the body, so a
-// healthy 2 GiB chunk (about 170 s at 100 Mbps) would be aborted mid-transfer.
+// healthy 512 MiB chunk (about 43 s at 100 Mbps) would be aborted mid-transfer.
 // A per-operation deadline instead fails a peer that stopped moving data while
 // leaving a slow-but-alive transfer alone for as long as it keeps progressing.
 const StreamStallTimeout = 60 * time.Second
