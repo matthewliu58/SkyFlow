@@ -1,17 +1,15 @@
 package s3
 
 import (
+	"client-plugin/util"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -192,18 +190,10 @@ func (d *Download) DownloadFile(
 }
 
 // initS3Client initializes S3 client (with timeout config)
+// The response body is handed back to the caller and read lazily, so the
+// client must not carry a total timeout: see util.NewStreamingHTTPClient.
 func (u *Download) initS3Client(ctx context.Context) (*s3.Client, error) {
-	httpClient := &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
-		},
-	}
+	httpClient := util.NewStreamingHTTPClient()
 
 	// Basic config
 	loadOpts := []func(*config.LoadOptions) error{

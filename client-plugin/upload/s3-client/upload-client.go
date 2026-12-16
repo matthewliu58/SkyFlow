@@ -2,15 +2,13 @@ package s3client
 
 import (
 	"client-plugin/ratelimit"
+	"client-plugin/util"
 	"context"
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"golang.org/x/time/rate"
 
@@ -173,18 +171,10 @@ func wrapUploadBody(ctx context.Context, r io.Reader, rateLimiter *rate.Limiter)
 }
 
 // initS3Client initializes S3 client (with timeout config)
+// PutObject streams a whole chunk through the request body, so the client must
+// not carry a total timeout: see util.NewStreamingHTTPClient.
 func (u *Upload) initS3Client(ctx context.Context) (*s3.Client, error) {
-	httpClient := &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
-		},
-	}
+	httpClient := util.NewStreamingHTTPClient()
 
 	// Basic config
 	loadOpts := []func(*config.LoadOptions) error{

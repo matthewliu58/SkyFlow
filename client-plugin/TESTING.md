@@ -291,7 +291,8 @@ Pass criteria:
 | `404 ... NoSuchBucket` | bucket name typo, or bucket lives in another region | match `bucketName` and `endpoint`/`region` to the console |
 | `403 SignatureDoesNotMatch` / `InvalidAccessKeyId` | wrong key pair, or signature scope rejected | recheck keys; try `"region": "US"` |
 | `403 AccessDenied` on `PutObject` | key pair lacks write permission on the bucket | reissue the key in the storage console |
-| `context deadline exceeded` / `request canceled` | the 30 s HTTP timeout in `s3-client/upload-client.go` versus 128 MiB chunks: requires > ~4.3 MB/s | raise the timeout or shrink the chunk size (see Known Limitations) |
+| `context deadline exceeded` / `request canceled` | the caller's context expired (`UploadTimeout`); the data-path HTTP clients no longer carry a total timeout, so a slow link alone cannot cause this | raise `UploadTimeout` or shrink the file/chunk size |
+| `i/o timeout` after ~60 s of silence | no byte moved within `util.StreamIdleTimeout` (60 s per socket operation): a stalled hop or a dead middlebox | probe the hop; see the timeout model in `util/httpclient.go` |
 | `open ...: no such file or directory` | `file_name` was absolute or included `~/` | make it relative to `local_base_dir` |
 | `local_base_dir not usable` at startup | directory missing/unwritable | fix `config.yaml`; startup is fail-fast by design |
 | leftover `*.part.0000N` | compose delete failed (logged as `Warn` only) | delete them manually with `s3cmd del` |

@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"golang.org/x/time/rate"
 )
@@ -147,12 +146,13 @@ func (u *Upload) UploadFile(
 	req.Header.Set(util.HeaderChunkName, objectName)
 	logger.Info("HTTP request headers set", slog.String("pre", logPrefix))
 
-	// 发送请求
-	client := &http.Client{Timeout: 1 * time.Minute}
+	// The chunk streams through the request body, so the client must not carry
+	// a total timeout: see util.NewStreamingHTTPClient.
+	client := util.NewStreamingHTTPClient()
 	logger.Info("send HTTP request to proxy",
 		slog.String("pre", logPrefix),
 		slog.String("url", url),
-		slog.String("timeout", "5m"))
+		slog.String("idleTimeout", util.StreamIdleTimeout.String()))
 
 	resp, err := client.Do(req)
 	if err != nil {

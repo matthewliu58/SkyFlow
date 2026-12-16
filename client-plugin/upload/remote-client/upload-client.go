@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"time"
 
 	"golang.org/x/time/rate"
 )
@@ -147,7 +146,7 @@ func (u *Upload) UploadFile(
 	}
 
 	// 4. Build HTTP POST request (preserve original logic)
-	httpReq, err := http.NewRequest("POST", u.serverURL, bodyBuf)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, u.serverURL, bodyBuf)
 	if err != nil {
 		return fmt.Errorf("failed to create HTTP request: %w", err)
 	}
@@ -157,14 +156,18 @@ func (u *Upload) UploadFile(
 	httpReq.Header.Set(util.HeaderFileName, finalFileName)
 	httpReq.Header.Set(util.HeaderChunkName, chunkName)
 
-	// 6. Configure HTTP client (adapt to Linux keep-alive/timeout, preserve original logic)
-	client := &http.Client{Timeout: 1 * time.Minute}
+	// 6. Configure HTTP client. The multipart body carries a whole chunk, so
+	// the client must not carry a total timeout: see util.NewStreamingHTTPClient.
+	client := util.NewStreamingHTTPClient()
 
 	// 7. Send request (preserve original logic)
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		return fmt.Errorf("failed to send request to %s: %w", u.serverURL, err)
 	}
+	// Without this the success path leaks the connection, and a client with no
+	// total timeout would keep it pinned forever.
+	defer resp.Body.Close()
 
 	// 8. Validate response status code (preserve original logic, enhanced error troubleshooting)
 	if resp.StatusCode != http.StatusOK {
@@ -172,7 +175,6 @@ func (u *Upload) UploadFile(
 		if readErr != nil {
 			respBody = []byte("failed to read error response")
 		}
-		resp.Body.Close() // Must close response body
 		return fmt.Errorf("API returned error: status code %d, content: %s", resp.StatusCode, string(respBody))
 	}
 

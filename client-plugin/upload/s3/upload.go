@@ -171,8 +171,9 @@ func (u *Upload) UploadFile(
 	req.Header.Set(util.HeaderXRateLimitEnable, "true")
 	req.Header.Set(util.HeaderDestType, util.S3Cloud)
 
-	// Send request
-	client := &http.Client{Timeout: 10 * time.Minute}
+	// Send request. The chunk streams through the request body, so the client
+	// must not carry a total timeout: see util.NewStreamingHTTPClient.
+	client := util.NewStreamingHTTPClient()
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

@@ -1,11 +1,11 @@
 package s3
 
 import (
+	"client-plugin/util"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -37,8 +37,10 @@ const (
 	maxMultipartParts = 10000
 	// multipartRequestTimeout bounds a single CreateMultipartUpload,
 	// UploadPartCopy, CompleteMultipartUpload or AbortMultipartUpload call.
-	// Server-side copies of a 2 GiB chunk need far more headroom than the 30s
-	// used by the legacy merge client.
+	// These calls answer only when the server-side work is done, so the value
+	// is applied to the response header wait and to the per-operation stall
+	// budget (see util.NewLongRunningHTTPClient); server-side copies of a
+	// 2 GiB chunk need far more headroom than the 30s of the legacy client.
 	multipartRequestTimeout = 10 * time.Minute
 )
 
@@ -280,20 +282,11 @@ func (m *MultipartCompose) totalSize(ctx context.Context, parts []string) (int64
 	return total, nil
 }
 
-// newClient builds a dedicated S3 client: the legacy 30s client in compose.go is
-// too tight for server-side copies of multi-gigabyte chunks.
+// newClient builds a dedicated S3 client for the server-side merge: the
+// response of UploadPartCopy arrives only when the copy is done, so a short
+// header timeout (the legacy 10s) would kill a multi-gigabyte part.
 func (m *MultipartCompose) newClient(ctx context.Context) (*s3.Client, error) {
-	httpClient := &http.Client{
-		Timeout: multipartRequestTimeout,
-		Transport: &http.Transport{
-			DialContext: (&net.Dialer{
-				Timeout:   15 * time.Second,
-				KeepAlive: 30 * time.Second,
-			}).DialContext,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
-		},
-	}
+	httpClient := util.NewLongRunningHTTPClient(multipartRequestTimeout)
 
 	loadOpts := []func(*config.LoadOptions) error{
 		config.WithRegion(m.region),

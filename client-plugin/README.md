@@ -274,3 +274,4 @@ Manual acceptance cases against live storage (payloads, expected responses, fail
 - S3 destination compose defaults to server-side `UploadPartCopy` (5 TiB ceiling). A backend that does not implement it falls back to the legacy client-side merge, which still doubles traffic and caps the object at 5 GiB — see [S3 compose strategy](#s3-compose-strategy)
 - When some VMs fail during multi-client orchestration, already-uploaded segments are not cleaned up automatically
 - The rate-limit master switch is off by default; flip `RateLimitEnabled = true` once the pipeline is validated
+- Data-path HTTP clients carry no total timeout (`util.NewStreamingHTTPClient`), because a total timeout also bounds the body and would abort a healthy multi-gigabyte chunk. Liveness comes from a per-socket-operation stall budget (`util.StreamIdleTimeout`, 60 s) plus the caller's context, so a link that stops moving bytes for a minute fails fast while a slow transfer runs for hours
