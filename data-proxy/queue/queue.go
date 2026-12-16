@@ -179,12 +179,18 @@ func CheckQueue(pre string, logger *slog.Logger) ProxyStatus {
 
 	if dTransfer > 0 {
 		s.StallRatio = float64(dStall) / float64(dTransfer)
-		if s.StallRatio > 1 {
-			s.StallRatio = 1
-		}
-		if s.StallRatio < 0 {
-			s.StallRatio = 0
-		}
+	} else if dStall > 0 {
+		// Stall time with no transfer time to divide by (a write finishing
+		// right after its transfer ended, or a sub-tick window): the ratio is
+		// undefined but the congestion is real, so clamp to 1 instead of
+		// reporting the same 0 as an idle window.
+		s.StallRatio = 1
+	}
+	if s.StallRatio > 1 {
+		s.StallRatio = 1
+	}
+	if s.StallRatio < 0 {
+		s.StallRatio = 0
 	}
 	if dt > 0 {
 		s.ThroughputBps = float64(dBytes) / dt.Seconds()
