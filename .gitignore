@@ -11,6 +11,3 @@
 # Control-plane runtime state
 /control-plane/vm_storage/
 /control-plane/.etcd-run-test/
-
-# Real machine inventory (template is machines.conf.example)
-/machines.conf

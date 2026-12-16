@@ -73,7 +73,7 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 
-[[ -f "$CONFIG" ]] || die "inventory not found: $CONFIG (copy machines.conf.example to machines.conf and edit it)" 1
+[[ -f "$CONFIG" ]] || die "inventory not found: $CONFIG (create machines.conf with 'host user password|- roles', see README)" 1
 
 # ------------------------------- inventory ---------------------------------
 declare -a HOSTS=() USERS=() PASSES=() ROLES=() EXTRAS=()
