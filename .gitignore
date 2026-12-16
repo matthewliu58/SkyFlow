@@ -11,6 +11,3 @@
 # Control-plane runtime state
 /control-plane/vm_storage/
 /control-plane/.etcd-run-test/
-
-# Local machine inventory (may contain SSH passwords)
-/machines.conf

@@ -56,7 +56,7 @@ Bootstrap scripts share one common library: `basic-env.sh` is both a sourceable 
 
 ### One-command cluster bootstrap
 
-Create `machines.conf` (gitignored; it may contain SSH passwords) and list each machine's host, SSH user, password (`-` for SSH key auth), comma-separated roles, and optional extra flags:
+Edit `machines.conf` and list each machine's host, SSH user, password (`-` for SSH key auth), comma-separated roles, and optional extra flags:
 
 ```text
 # host          user   password|-  roles          [extra flags]
