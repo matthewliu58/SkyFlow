@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
-# role-control.sh -- bootstrap a CONTROL node (control-plane VM).
+# role-control.sh -- bootstrap a CONTROL node (control-plane + Envoy).
 #
-# Installs Go (basic-env.sh) when missing, then builds and (re)starts
-# control-plane via its module run.sh. Common helpers (logging, ensure_go)
-# live in basic-env.sh, sourced below.
-#
-# Kernel/network tuning is NOT part of this flow: run trans-optimization.sh
-# manually on the node first if you want BBR/TCP tuning.
+# Prepares the shared per-machine base (Go via basic-env.sh, kernel/network
+# tuning via trans-optimization.sh), installs Envoy when missing, then builds
+# and (re)starts control-plane via its module run.sh. Common helpers live in
+# basic-env.sh, sourced below.
 #
 # Usage:
-#   ./role-control.sh                     full setup: Go + control-plane
+#   ./role-control.sh                     full setup: Go + tuning + Envoy + control-plane
 #   ./role-control.sh --skip-env          skip Go install (already present)
+#   ./role-control.sh --skip-tuning       skip trans-optimization.sh
+#   ./role-control.sh --skip-envoy        skip Envoy install (already present)
 #   ./role-control.sh --server-ip IP      render config.yaml for THIS machine
 #                                         (server_ip, server_list, node.ip.public)
 #   ./role-control.sh --stop              stop control-plane
@@ -20,14 +20,15 @@
 # Notes:
 #   - Auto-install targets Linux VMs (apt). On other systems use --skip-env
 #     with Go already installed.
-#   - Network tuning is manual: this script never invokes trans-optimization.sh.
+#   - Envoy is installed together with the control plane by default (it is
+#     started by control-plane itself). It can also be installed separately
+#     with install-envoy.sh; use --skip-envoy to skip this step.
 #   - control-plane embeds etcd (:2379/:2380) and serves the API on :8081.
 #     config.yaml server_ip must be reachable on THIS machine and data_dir
 #     must be writable; main.go WIPES data_dir on every startup. Without
 #     --server-ip the shipped config is used unchanged (preflight prints it).
 #   - Envoy is started by control-plane itself (envoy-manager), using the
-#     envoy_path from config.yaml; install it first if this node also needs
-#     the gateway (see install-envoy.sh).
+#     envoy_path from config.yaml.
 #
 # Exit codes:
 #   0 ok   1 bad argument   2 environment setup failed   3 service failed
@@ -43,16 +44,20 @@ CFG="$ROOT/control-plane/config.yaml"
 source "$ROOT/basic-env.sh"
 
 SKIP_ENV=0
+SKIP_TUNING=0
+SKIP_ENVOY=0
 STOP_ONLY=0
 SERVER_IP=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --skip-env)  SKIP_ENV=1 ;;
-        --stop)      STOP_ONLY=1 ;;
-        --server-ip) SERVER_IP="${2:-}"; shift
-                     [[ -n "$SERVER_IP" ]] || die "--server-ip needs an IP" 1 ;;
-        --help|-h)   print_usage "${BASH_SOURCE[0]}"; exit 0 ;;
-        *)           die "unknown argument: $1 (see --help)" 1 ;;
+        --skip-env)    SKIP_ENV=1 ;;
+        --skip-tuning) SKIP_TUNING=1 ;;
+        --skip-envoy)  SKIP_ENVOY=1 ;;
+        --stop)        STOP_ONLY=1 ;;
+        --server-ip)   SERVER_IP="${2:-}"; shift
+                       [[ -n "$SERVER_IP" ]] || die "--server-ip needs an IP" 1 ;;
+        --help|-h)     print_usage "${BASH_SOURCE[0]}"; exit 0 ;;
+        *)             die "unknown argument: $1 (see --help)" 1 ;;
     esac
     shift
 done
@@ -93,9 +98,13 @@ render_server_ip() {
     ok "config.yaml rendered for $ip (single-node cluster)"
 }
 
-# ---- Go environment comes from basic-env.sh (ensure_go) --------------------
+# ---- shared per-machine base: Go (basic-env.sh) + kernel tuning ------------
+# ensure_envoy comes from basic-env.sh; Envoy is installed with the control
+# plane unless --skip-envoy is given.
 
 ensure_go "$SKIP_ENV"
+apply_tuning "$SKIP_TUNING"
+ensure_envoy "$SKIP_ENVOY"
 
 [[ -f "$CFG" ]] || die "config not found: $CFG" 1
 if [[ -n "$SERVER_IP" ]]; then

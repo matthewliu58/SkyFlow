@@ -582,8 +582,8 @@ curl -s -o /dev/null -w 'via_envoy=%{http_code}\n' http://127.0.0.1:8090/health
 control-node role up (`/root/SkyFlow/role-control.sh`) plus dynamic backend
 registration and scaling. Things that are easy to miss:
 
-- Envoy must already be installed: `role-control.sh` starts Envoy, it does not
-  install it (`ls -l /root/envoy`, otherwise `bash install-envoy.sh`).
+- Envoy is installed together with the control plane by default: `role-control.sh`
+  runs `install-envoy.sh` when `/root/envoy` is missing (`--skip-envoy` to skip).
 - `control-plane/config.yaml` drives everything: `envoy_path`,
   `envoy_config` (default `/root/envoy-mini.yaml`, rendered — do not hand-edit),
   and `proxy.ips` + hardcoded port `8095` as the backend list. For a single host

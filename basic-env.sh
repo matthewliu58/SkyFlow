@@ -18,6 +18,10 @@
 #   install_go                     download + unpack Go, persist env in bashrc
 #   ensure_go [skip]               reuse Go if present, else install (skip=1
 #                                  forbids installing); Linux-only install
+#   ensure_envoy [skip]            reuse /root/envoy if present, else run
+#                                  install-envoy.sh (skip=1 forbids installing)
+#   apply_tuning [skip]            run trans-optimization.sh (BBR/TCP tuning);
+#                                  Linux-only, non-fatal, skip=1 skips it
 #   set_control_host FILE URL TAG  rewrite control_host in a module config.yaml
 #
 # Auto-install targets Linux VMs (apt). Sourcing on other platforms is safe:
@@ -130,6 +134,47 @@ ensure_go() {
     activate_go_env
     command -v go >/dev/null 2>&1 || die "Go still not found after basic-env.sh" 2
     ok "Go installed: $(go version)"
+}
+
+# ensure_envoy [skip] -- reuse Envoy at /root/envoy, otherwise install it via
+# install-envoy.sh. Shared by role-control.sh and role-envoy.sh so co-located
+# and standalone Envoy installs follow the same path.
+ensure_envoy() {
+    local skip="${1:-0}"
+    if [[ $skip -eq 1 ]]; then
+        log "Skipping Envoy install (--skip-envoy)"
+        return
+    fi
+    if [[ -x /root/envoy ]]; then
+        ok "Envoy already installed: /root/envoy"
+        return
+    fi
+    [[ "$(uname -s)" == "Linux" ]] || die "Envoy auto-install supports Linux only; use --skip-envoy" 2
+    log "Installing Envoy via install-envoy.sh"
+    bash "$SKYFLOW_ROOT/install-envoy.sh" || die "install-envoy.sh failed" 2
+    ok "Envoy installed: /root/envoy"
+}
+
+# apply_tuning [skip] -- run trans-optimization.sh on this machine. Every role
+# script calls this so tuning is part of the shared per-machine base. Linux
+# only; non-Linux hosts and skip=1 are skipped, and a failed tuning is a
+# warning rather than a fatal error.
+apply_tuning() {
+    local skip="${1:-0}"
+    if [[ $skip -eq 1 ]]; then
+        log "Skipping kernel/network tuning (--skip-tuning)"
+        return
+    fi
+    if [[ "$(uname -s)" != "Linux" ]]; then
+        warn "Network tuning supports Linux only; skipping trans-optimization.sh"
+        return
+    fi
+    log "Applying kernel/network tuning (trans-optimization.sh)"
+    if [[ $EUID -eq 0 ]]; then
+        bash "$SKYFLOW_ROOT/trans-optimization.sh" || warn "trans-optimization.sh failed; continuing"
+    else
+        sudo bash "$SKYFLOW_ROOT/trans-optimization.sh" || warn "trans-optimization.sh failed; continuing"
+    fi
 }
 
 # set_control_host FILE URL TAG -- rewrite (or append) control_host in a

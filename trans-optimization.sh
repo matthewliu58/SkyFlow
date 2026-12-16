@@ -1,11 +1,12 @@
 #!/bin/bash
 
-# Kernel/network tuning (BBR + TCP buffers + file limits). Run it MANUALLY on
-# a node when desired; the role-*.sh bootstrap scripts never invoke it.
-# Vultr UFW disable is shared with basic-env.sh (disable_ufw_on_vultr). This
-# script is also executed standalone on remote VMs by the control-plane deploy
-# flow, where basic-env.sh may not sit next to it; keep an inline fallback for
-# that case (kept in sync with the library helper).
+# Kernel/network tuning (BBR + TCP buffers + file limits), applied on every
+# machine: role-*.sh runs it via basic-env.sh apply_tuning, and it can still be
+# executed standalone when desired. Vultr UFW disable is shared with
+# basic-env.sh (disable_ufw_on_vultr). This script is also executed standalone
+# on remote VMs by the control-plane deploy flow, where basic-env.sh may not
+# sit next to it; keep an inline fallback for that case (kept in sync with the
+# library helper).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ -r "$SCRIPT_DIR/basic-env.sh" ]]; then
     # shellcheck source=basic-env.sh

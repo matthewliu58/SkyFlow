@@ -94,11 +94,11 @@ proxy:
 ./run.sh --stop
 ```
 
-Whole-machine bootstrap (repo root):
+Whole-machine bootstrap (repo root; installs Envoy with the control plane when missing):
 
 ```bash
 ./role-control.sh --server-ip <this-machine-public-IP>
-# optional: --skip-env --stop
+# optional: --skip-env --skip-tuning --skip-envoy --stop
 ```
 
 Note: `bandwidth-price.json` and `probe-targets.json` are loaded from the executable's directory; if price lookups return zero in local tests, make sure the JSON sits next to the binary.

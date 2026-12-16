@@ -33,7 +33,11 @@ Core innovations: Lyapunov / Max-Weight routing (edge weight = bandwidth price +
 
 ## Quick Start
 
-Three node roles, one command each (installs Go/Envoy, applies BBR/TCP tuning, builds and starts):
+Three node roles, one command each. Every role script first prepares the shared per-machine base (Go/tools via `basic-env.sh`, kernel/network tuning via `trans-optimization.sh`), then starts only its own services:
+
+- **control node**: `control-plane` + Envoy gateway (Envoy is installed together with it by default)
+- **data node**: `data-proxy` + `data-plane`, deployed as a pair on every forwarding VM
+- **client node**: `client-plugin`
 
 ```bash
 # control node
@@ -46,9 +50,30 @@ Three node roles, one command each (installs Go/Envoy, applies BBR/TCP tuning, b
 ./role-client.sh --control-host http://<control-node-IP>:8081
 ```
 
-Common flags: `--skip-env` (Go already installed), `--stop`. Restart a single module via its own `run.sh`. Kernel/network tuning is manual: the role scripts never invoke it. Run `sudo ./trans-optimization.sh` yourself on a node when you want BBR/TCP tuning.
+Common flags: `--skip-env` (Go already installed), `--skip-tuning` (skip BBR/TCP tuning), `--stop`. `role-control.sh` also accepts `--skip-envoy` when Envoy is already installed separately via `install-envoy.sh`. Restart a single module via its own `run.sh`. Kernel/network tuning runs as part of each role script; run `sudo ./trans-optimization.sh` standalone if you want to reapply it alone.
 
-Bootstrap scripts share one common library: `basic-env.sh` is both a sourceable function library (console helpers, `ensure_go`, `set_control_host`, Vultr UFW disable, Go/apt-tool installers) and a standalone machine installer (`bash basic-env.sh`). The `role-*.sh` scripts source it instead of keeping private copies.
+Bootstrap scripts share one common library: `basic-env.sh` is both a sourceable function library (console helpers, `ensure_go`, `ensure_envoy`, `apply_tuning`, `set_control_host`, Vultr UFW disable, Go/apt-tool installers) and a standalone machine installer (`bash basic-env.sh`). The `role-*.sh` scripts source it instead of keeping private copies.
+
+### One-command cluster bootstrap
+
+Create `machines.conf` (gitignored; it may contain SSH passwords) and list each machine's host, SSH user, password (`-` for SSH key auth), comma-separated roles, and optional extra flags:
+
+```text
+# host          user   password|-  roles          [extra flags]
+203.0.113.10    root   -           control
+203.0.113.11    root   mypass      data
+203.0.113.12    root   mypass      data,client
+```
+
+Then run from the repo root:
+
+```bash
+./deploy-network.sh                  # sync repo + run role scripts in order
+./deploy-network.sh --dry-run        # print planned actions, no connections
+./deploy-network.sh --only 203.0.113.11 --no-sync   # re-run one host only
+```
+
+`deploy-network.sh` syncs the repository to `$HOME/SkyFlow` on each machine and runs the role scripts in dependency order (control → envoy → data → client). A `control` machine already installs Envoy and control-plane starts it; the `envoy` role (via `role-envoy.sh`) is only for a standalone Envoy host. Password auth requires `sshpass` on the machine running `deploy-network.sh`; key auth has no extra dependency.
 
 Start a transfer (details in the [client-plugin README](client-plugin/README.md)):
 
