@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"golang.org/x/time/rate"
 )
@@ -204,11 +203,13 @@ func (u *Upload) UploadFile(
 	req.Header.Set(util.HeaderDestType, util.GCSCloud)
 	logger.Info("HTTP request headers set", slog.String("pre", logPrefix))
 
-	client := &http.Client{Timeout: 1 * time.Minute}
+	// No http.Client.Timeout: it bounds the whole request including the body,
+	// so a healthy 2 GiB chunk upload would be aborted mid-transfer. The body
+	// is bounded by the request context (UploadTimeout).
+	client := &http.Client{}
 	logger.Info("Send HTTP request to proxy",
 		slog.String("pre", logPrefix),
-		slog.String("url", url),
-		slog.String("timeout", "5m"))
+		slog.String("url", url))
 
 	resp, err := client.Do(req)
 	if err != nil {

@@ -193,8 +193,11 @@ func (d *Download) DownloadFile(
 
 // initS3Client initializes S3 client (with timeout config)
 func (u *Download) initS3Client(ctx context.Context) (*s3.Client, error) {
+	// No http.Client.Timeout: it bounds the whole request including the body,
+	// so a healthy 2 GiB chunk download would be aborted mid-transfer. The body
+	// is bounded by the caller's context (UploadTimeout); the per-phase
+	// transport timeouts below still cover dial, TLS and response headers.
 	httpClient := &http.Client{
-		Timeout: 30 * time.Second,
 		Transport: &http.Transport{
 			DialContext: (&net.Dialer{
 				Timeout:   15 * time.Second,

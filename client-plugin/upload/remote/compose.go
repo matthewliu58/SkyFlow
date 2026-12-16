@@ -9,7 +9,6 @@ import (
 	"io/ioutil"
 	"log/slog"
 	"net/http"
-	"time"
 )
 
 type Compose struct {
@@ -66,7 +65,10 @@ func (c *Compose) ComposeFile(ctx context.Context,
 	b, _ := json.Marshal(mergeReq)
 
 	// 2. Build request (chunk merge API doesn't need request body, params in Header)
-	req, err := http.NewRequest("POST", c.serverURL, bytes.NewReader(b))
+	// The context carries the only deadline: the server merges every part before
+	// it answers, so a merging 100 GB object must not be cut off by a client
+	// timeout.
+	req, err := http.NewRequestWithContext(ctx, "POST", c.serverURL, bytes.NewReader(b))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %v", err)
 	}
@@ -82,7 +84,9 @@ func (c *Compose) ComposeFile(ctx context.Context,
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
 
 	// 4. Create HTTP client and send request
-	client := &http.Client{Timeout: 10 * time.Second}
+	// No http.Client.Timeout: it bounds the whole request, and the server only
+	// answers once the merge is done.
+	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("failed to send request: %v", err)

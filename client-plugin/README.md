@@ -55,7 +55,7 @@ in `RoutingInfo`; `Rate <= 0` stays unthrottled.
 Prerequisite: `RateLimitEnabled = true` **and a rebuilt binary**. With the switch
 off, `?rate=` is silently inert — nothing in the log will change.
 
-1. Pick a file and a rate that finish well inside `UploadTimeout` (5 min), with a
+1. Pick a file and a rate that finish well inside `UploadTimeout` (30 min), with a
 burst much smaller than the file. Burst is one second of budget and starts out
 full:
 
@@ -65,7 +65,8 @@ full:
    | 128 MiB | 100 | 12.5 MB | ≈10 s |
    | 256 MiB | 50 | 6.25 MB | ≈41 s |
 
-   Two traps: 1 GiB at `rate=10` needs ≈860 s and dies on the upload timeout; and
+   Two traps: 1 GiB at `rate=10` needs ≈860 s, comfortably inside the 30 min
+   `UploadTimeout`, while `rate=4` (≈34 min) dies on it — leave headroom; and
    `rate=1000` yields a 125 MB burst, so a 64 MiB file is never throttled at all.
 
 2. Run the same payload twice, changing **only** `rate` (path and destination must
@@ -274,3 +275,5 @@ Manual acceptance cases against live storage (payloads, expected responses, fail
 - S3 destination compose defaults to server-side `UploadPartCopy` (5 TiB ceiling). A backend that does not implement it falls back to the legacy client-side merge, which still doubles traffic and caps the object at 5 GiB — see [S3 compose strategy](#s3-compose-strategy)
 - When some VMs fail during multi-client orchestration, already-uploaded segments are not cleaned up automatically
 - The rate-limit master switch is off by default; flip `RateLimitEnabled = true` once the pipeline is validated
+- Data-path HTTP clients carry no `http.Client.Timeout`, because that field bounds the whole request *including the body*: a healthy 2 GiB chunk needs ≈170 s at 100 Mbps and ≈17 s at 1 Gbps, so any "reasonable-looking" total timeout aborts a transfer that is working fine. Per-phase transport timeouts (dial 15 s, TLS 10 s, `ResponseHeaderTimeout`) still apply, and the body is bounded by the caller's context (`UploadTimeout`). Metadata calls that only fetch a small JSON keep a total timeout — `s3/get-size.go` (HeadObject, 30 s) and `api/upload-handler.go` (routing request, 10 s)
+- Server-side long-running calls get their budget from `ResponseHeaderTimeout`, not from a client timeout, because the server only answers once the work is done: `s3/compose-multipart.go` uses `multipartRequestTimeout` (10 min) for `UploadPartCopy` of a 2 GiB chunk

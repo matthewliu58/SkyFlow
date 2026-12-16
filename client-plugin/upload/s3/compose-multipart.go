@@ -38,7 +38,9 @@ const (
 	// multipartRequestTimeout bounds a single CreateMultipartUpload,
 	// UploadPartCopy, CompleteMultipartUpload or AbortMultipartUpload call.
 	// Server-side copies of a 2 GiB chunk need far more headroom than the 30s
-	// used by the legacy merge client.
+	// used by the legacy merge client. It is applied to the response-header
+	// wait, not to http.Client.Timeout: the server only answers once the copy
+	// is done, so a client-side total timeout would abort a healthy copy.
 	multipartRequestTimeout = 10 * time.Minute
 )
 
@@ -283,15 +285,18 @@ func (m *MultipartCompose) totalSize(ctx context.Context, parts []string) (int64
 // newClient builds a dedicated S3 client: the legacy 30s client in compose.go is
 // too tight for server-side copies of multi-gigabyte chunks.
 func (m *MultipartCompose) newClient(ctx context.Context) (*s3.Client, error) {
+	// No http.Client.Timeout: it bounds the whole request including the body,
+	// and a server-side copy of a 2 GiB chunk must be allowed to finish. The
+	// copy is bounded by the response-header wait below plus the caller's
+	// context (UploadTimeout).
 	httpClient := &http.Client{
-		Timeout: multipartRequestTimeout,
 		Transport: &http.Transport{
 			DialContext: (&net.Dialer{
 				Timeout:   15 * time.Second,
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
 			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 10 * time.Second,
+			ResponseHeaderTimeout: multipartRequestTimeout,
 		},
 	}
 

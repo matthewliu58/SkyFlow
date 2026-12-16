@@ -172,7 +172,10 @@ func (u *Upload) UploadFile(
 	req.Header.Set(util.HeaderDestType, util.S3Cloud)
 
 	// Send request
-	client := &http.Client{Timeout: 10 * time.Minute}
+	// No http.Client.Timeout: it bounds the whole request including the body,
+	// so a healthy 2 GiB chunk upload would be aborted mid-transfer. The body
+	// is bounded by the request context (UploadTimeout).
+	client := &http.Client{}
 	resp, err := client.Do(req)
 	if err != nil {
 		return err
