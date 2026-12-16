@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"client-plugin/util"
 	"context"
 	"fmt"
 	"io"
@@ -92,24 +91,15 @@ func (d *Download) DownloadFile(
 			slog.Int64("readLength(bytes)", actualLength))
 	}
 
-	// 3. Auto select optimal block size (if bs is empty)
-	if strings.TrimSpace(bs) == "" {
-		bs = util.AutoSelectBs(actualLength)
-		//logger.Info("Auto select block size",
-		//	slog.String("pre", logPrefix),
-		//	slog.String("blockSize", bs))
-	}
-
-	// 4. Parse block size to bytes
-	bsBytes, err := util.ParseBsToBytes(bs)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse block size: %w", err)
-	}
-
-	// 5. Calculate dd command params (skip=blocks to skip, count=blocks to read)
-	skip := actualStart / bsBytes                   // Blocks to skip for start position
-	count := (actualLength + bsBytes - 1) / bsBytes // Blocks to read (rounded up)
-	ddCmd := fmt.Sprintf("dd if=%s bs=%s skip=%d count=%d", remoteFile, bs, skip, count)
+	// 3. Build the dd command. skip and count are byte offsets, not block
+	// counts: a weight-split large-file offset is not a multiple of any block
+	// size, and block-based skip/count silently reads from floor(start/bs)*bs
+	// while count rounds up, so the range comes back shifted and too long. bs
+	// only sets the I/O block size and stays small, so a byte-exact skip
+	// discards at most one block. The bs argument of this method is therefore
+	// no longer used for offsets.
+	ddCmd := fmt.Sprintf("dd if=%s iflag=skip_bytes,count_bytes bs=1M skip=%d count=%d",
+		remoteFile, actualStart, actualLength)
 
 	// 6. Initialize SSH client config
 	sshConfig := &ssh.ClientConfig{
@@ -158,7 +148,7 @@ func (d *Download) DownloadFile(
 
 		// Wrap Reader and SSH resources (caller Close releases)
 		readerWrapper := &sshReaderWrapper{
-			reader:       stdout,
+			reader:       io.LimitReader(stdout, actualLength),
 			session:      session,
 			client:       client,
 			logPrefix:    logPrefix,
@@ -193,8 +183,9 @@ func (d *Download) DownloadFile(
 		slog.String("pre", logPrefix),
 		slog.String("outputFile", localFilePath))
 
-	// Copy dd output to local file at once (original logic)
-	_, err = io.Copy(localFd, stdout)
+	// Copy dd output to local file at once (original logic), capped at the
+	// requested length so a dd that overshoots cannot extend the part.
+	_, err = io.Copy(localFd, io.LimitReader(stdout, actualLength))
 	if err != nil {
 		session.Close()
 		client.Close()

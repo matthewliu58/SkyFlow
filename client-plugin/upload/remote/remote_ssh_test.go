@@ -25,6 +25,7 @@ type fakeSSH struct {
 	files     map[string][]byte // keyed by absolute remote path
 	system    string            // "Linux" or "Darwin"
 	unameFail bool              // force uname to fail (exercises stat fallback)
+	overshoot int64             // extra bytes dd emits past the requested range
 }
 
 func (f *fakeSSH) run(cmd string) ([]byte, uint32) {
@@ -48,6 +49,7 @@ func (f *fakeSSH) run(cmd string) ([]byte, uint32) {
 	case strings.HasPrefix(cmd, "dd "):
 		var ifPath, bs string
 		var skip, count int64
+		var skipBytes, countBytes bool
 		for _, kv := range strings.Fields(cmd)[1:] {
 			parts := strings.SplitN(kv, "=", 2)
 			if len(parts) != 2 {
@@ -58,6 +60,15 @@ func (f *fakeSSH) run(cmd string) ([]byte, uint32) {
 				ifPath = parts[1]
 			case "bs":
 				bs = parts[1]
+			case "iflag":
+				for _, flag := range strings.Split(parts[1], ",") {
+					switch flag {
+					case "skip_bytes":
+						skipBytes = true
+					case "count_bytes":
+						countBytes = true
+					}
+				}
 			case "skip":
 				skip, _ = strconv.ParseInt(parts[1], 10, 64)
 			case "count":
@@ -72,13 +83,25 @@ func (f *fakeSSH) run(cmd string) ([]byte, uint32) {
 		if err != nil || bsBytes <= 0 {
 			return []byte("dd: invalid bs\n"), 1
 		}
-		start := skip * bsBytes
-		end := start + count*bsBytes
+		// GNU dd semantics: skip and count are block counts unless
+		// iflag=skip_bytes / count_bytes turns them into byte counts.
+		start := skip
+		if !skipBytes {
+			start = skip * bsBytes
+		}
+		length := count
+		if !countBytes {
+			length = count * bsBytes
+		}
+		end := start + length + f.overshoot
 		if start > int64(len(data)) {
 			start = int64(len(data))
 		}
 		if end > int64(len(data)) {
 			end = int64(len(data))
+		}
+		if end < start {
+			end = start
 		}
 		return data[start:end], 0
 	default:
@@ -294,8 +317,16 @@ func TestDownloadFileErrorsSSH(t *testing.T) {
 	if _, err := d.DownloadFile(context.Background(), "obj.bin", "", -1, 5, "", true, "t", logger); err == nil {
 		t.Fatal("expected negative-start error")
 	}
-	if _, err := d.DownloadFile(context.Background(), "obj.bin", "", 0, 5, "abc", true, "t", logger); err == nil {
-		t.Fatal("expected invalid-bs error")
+	// bs no longer feeds the dd offsets (they are byte-exact), so a bogus bs
+	// argument is ignored instead of failing the read.
+	rc, err := d.DownloadFile(context.Background(), "obj.bin", "", 0, 5, "abc", true, "t", logger)
+	if err != nil {
+		t.Fatalf("a bogus bs argument must be ignored: %v", err)
+	}
+	got, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(got) != "data" {
+		t.Fatalf("read = %q, want data", got)
 	}
 	if _, err := d.DownloadFile(context.Background(), "missing.bin", "", 0, 0, "", true, "t", logger); err == nil {
 		t.Fatal("expected missing-file error (size query)")
@@ -310,5 +341,69 @@ func TestDownloadFileErrorsSSH(t *testing.T) {
 	bad := NewDownload("u", "127.0.0.1:1", "pw", "/remote", t.TempDir(), "t", logger)
 	if _, err := bad.DownloadFile(context.Background(), "obj.bin", "", 0, 5, "1", true, "t", logger); err == nil {
 		t.Fatal("expected dial error")
+	}
+}
+
+// A weight-split large file hands dd an offset that is not a multiple of any
+// block size. Block-based skip/count floors the start and rounds the count up,
+// so the range comes back shifted and over-long with no error at all.
+func TestDownloadFileUnalignedOffsetSSH(t *testing.T) {
+	data := []byte("0123456789abcdef")
+	addr := newFakeSSHServer(t, &fakeSSH{
+		files: map[string][]byte{"/remote/obj.bin": data}, system: "Linux",
+	})
+	logger := testLogger()
+	d := NewDownload("u", addr, "pw", "/remote", t.TempDir(), "t", logger)
+
+	for _, bs := range []string{"", "1", "256M"} {
+		t.Run("bs="+bs, func(t *testing.T) {
+			rc, err := d.DownloadFile(context.Background(), "obj.bin", "", 3, 5, bs, true, "t", logger)
+			if err != nil {
+				t.Fatalf("DownloadFile: %v", err)
+			}
+			got, _ := io.ReadAll(rc)
+			rc.Close()
+			if string(got) != "34567" {
+				t.Fatalf("unaligned read = %q, want 34567", got)
+			}
+		})
+	}
+}
+
+// A dd that emits more than the requested range must not extend the part:
+// both the in-memory reader and the disk copy are capped at the length.
+func TestDownloadFileCapsOvershootSSH(t *testing.T) {
+	data := []byte("0123456789abcdef")
+	addr := newFakeSSHServer(t, &fakeSSH{
+		files:     map[string][]byte{"/remote/obj.bin": data},
+		system:    "Linux",
+		overshoot: 6,
+	})
+	logger := testLogger()
+	dir := t.TempDir()
+	d := NewDownload("u", addr, "pw", "/remote", dir, "t", logger)
+
+	rc, err := d.DownloadFile(context.Background(), "obj.bin", "", 2, 4, "", true, "t", logger)
+	if err != nil {
+		t.Fatalf("in-memory DownloadFile: %v", err)
+	}
+	got, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(got) != "2345" {
+		t.Fatalf("in-memory read = %q, want 2345 (overshoot must be capped)", got)
+	}
+
+	rc, err = d.DownloadFile(context.Background(), "obj.bin", "part.bin", 2, 4, "", false, "t", logger)
+	if err != nil {
+		t.Fatalf("disk DownloadFile: %v", err)
+	}
+	got, _ = io.ReadAll(rc)
+	rc.Close()
+	if string(got) != "2345" {
+		t.Fatalf("disk read = %q, want 2345", got)
+	}
+	onDisk, err := os.ReadFile(filepath.Join(dir, "part.bin"))
+	if err != nil || string(onDisk) != "2345" {
+		t.Fatalf("local file = %q, err=%v, want 2345", onDisk, err)
 	}
 }
