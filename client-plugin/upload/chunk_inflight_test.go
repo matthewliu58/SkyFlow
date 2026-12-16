@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -94,6 +95,58 @@ func TestSubmitLoopSkipsInFlight(t *testing.T) {
 	select {
 	case idx := <-processed:
 		t.Fatalf("in-flight chunk %s was resubmitted", idx)
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// Regression: the pacing delay ran before the status check, so resubmitting a
+// single expired chunk paid ChunkSubmitDelay for every chunk of the file
+// (400 chunks = 40s) — and on that path inside ChunkEventLoop, which could not
+// handle a ChunkFinished event while it lasted.
+func TestSubmitLoopResubmitDoesNotPayDelayForSkippedChunks(t *testing.T) {
+	logger := testLogger()
+	processed := make(chan string, 4)
+	handler := func(_ base.FileOperateInterfaces, task upload.ChunkTask, _ string,
+		_ *rate.Limiter, _ bool, _ string, _ *slog.Logger) error {
+		processed <- task.Index
+		return nil
+	}
+	pool := upload.NewWorkerPool(base.FileOperateInterfaces{}, 8, upload.RoutingInfo{}, handler, true, "t", logger)
+	defer pool.Stop()
+
+	const chunkCount = 400
+	chunks := util.NewSafeMap()
+	var expired *split.ChunkState
+	for i := 0; i < chunkCount; i++ {
+		idx := strconv.Itoa(i)
+		c := &split.ChunkState{Index: idx, ObjectName: "f.part." + idx,
+			Acked: int(upload.ChunkStatusCompleted)}
+		if i == chunkCount-1 {
+			c.Acked = int(upload.ChunkStatusTransferFailed)
+			expired = c
+		}
+		chunks.Set(idx, c)
+	}
+
+	start := time.Now()
+	upload.StartChunkSubmitLoop(context.Background(), chunks, pool, base.UploadStruct{}, true,
+		map[string]*split.ChunkState{expired.Index: expired}, "t", logger)
+	elapsed := time.Since(start)
+
+	if elapsed > 2*time.Second {
+		t.Fatalf("resubmitting one chunk took %v: it must not sleep once per chunk of the whole file", elapsed)
+	}
+	select {
+	case idx := <-processed:
+		if idx != expired.Index {
+			t.Fatalf("resubmitted %s, want only %s", idx, expired.Index)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the expired chunk was not resubmitted")
+	}
+	select {
+	case idx := <-processed:
+		t.Fatalf("completed chunk %s was resubmitted", idx)
 	case <-time.After(300 * time.Millisecond):
 	}
 }

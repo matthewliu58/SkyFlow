@@ -1,7 +1,7 @@
 package queue
 
 import (
-	"data-proxy/util"
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -20,6 +20,9 @@ const (
 	// StallThreshold: a Write call taking at least this long counts as blocked
 	// (downstream backpressure). Healthy writes return in microseconds.
 	StallThreshold = 50 * time.Millisecond
+	// AggregateInterval is the fixed period of the background aggregator. It is
+	// deliberately independent of how often /queueInfo is polled.
+	AggregateInterval = 10 * time.Second
 )
 
 // Backpressure counters. stall/write/bytes are plain atomics; the active
@@ -88,10 +91,53 @@ var window struct {
 	bytesOut       int64
 }
 
+// snapshot is the latest aggregated ProxyStatus. Only the aggregator writes it;
+// the HTTP layer only reads it, so the number of /queueInfo callers cannot
+// influence the window.
+var snapshot atomic.Value // ProxyStatus
+
+// StartAggregator samples the window every interval and publishes the result.
+// The window baseline advances here and nowhere else: a monitoring script, an
+// operator with curl or a port scanner hitting /queueInfo used to advance it
+// too, which split the window StallRatio is computed over. A split window is
+// short enough to contain no transfer at all, and such a window reports
+// StallRatio 0 — indistinguishable from "downstream is fine" — while that
+// ratio is the input of the control-plane scaling FSM.
+func StartAggregator(ctx context.Context, interval time.Duration, logger *slog.Logger) {
+	if interval <= 0 {
+		interval = AggregateInterval
+	}
+	// Publish once immediately so the first poll is not answered with a 503.
+	publish("init", logger)
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			publish("agg", logger)
+		}
+	}
+}
+
+// publish aggregates one window and stores it for the readers.
+func publish(pre string, logger *slog.Logger) {
+	snapshot.Store(CheckQueue(pre, logger))
+}
+
+// Latest returns the most recent snapshot, false before the first one exists.
+func Latest() (ProxyStatus, bool) {
+	s, ok := snapshot.Load().(ProxyStatus)
+	return s, ok
+}
+
 // CheckQueue computes the congestion snapshot for the window since the last
-// call. StallRatio is the concurrency-weighted fraction of transfer time spent
-// blocked on peer writes: downstream slow -> writes block -> ratio rises,
-// regardless of process baseline memory or GC noise.
+// call and advances the baseline. StallRatio is the concurrency-weighted
+// fraction of transfer time spent blocked on peer writes: downstream slow ->
+// writes block -> ratio rises, regardless of process baseline memory or GC
+// noise. Only the aggregator calls it; an HTTP caller must read Latest instead.
 func CheckQueue(pre string, logger *slog.Logger) ProxyStatus {
 	now := time.Now()
 
@@ -154,11 +200,17 @@ func CheckQueue(pre string, logger *slog.Logger) ProxyStatus {
 	return s
 }
 
-// GetQueueInfo serves GET /queueInfo.
+// GetQueueInfo serves GET /queueInfo from the latest snapshot. It never
+// advances the window baseline, and it no longer pays for a process memory
+// lookup per request: both now belong to the background aggregator.
 func GetQueueInfo(logger *slog.Logger) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		pre := util.GenerateRandomLetters(5)
-		info := CheckQueue(pre, logger)
-		c.JSON(http.StatusOK, info)
+		s, ok := Latest()
+		if !ok {
+			logger.Warn("queueInfo requested before the first aggregate")
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "no congestion sample yet"})
+			return
+		}
+		c.JSON(http.StatusOK, s)
 	}
 }

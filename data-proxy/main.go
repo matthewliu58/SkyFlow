@@ -310,6 +310,11 @@ func main() {
 	router.GET("/queueInfo", queue.GetQueueInfo(logger))
 	router.NoRoute(func(c *gin.Context) { handler(logger)(c.Writer, c.Request) })
 
+	// The congestion window is aggregated on a fixed period and /queueInfo only
+	// reads the latest snapshot, so extra callers cannot split the window that
+	// StallRatio is computed over.
+	go queue.StartAggregator(context.Background(), queue.AggregateInterval, logger)
+
 	port := "8095"
 	port = util.Config_.Port
 

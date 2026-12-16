@@ -1,11 +1,17 @@
 package queue
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gin-gonic/gin"
 )
 
 func testLogger() *slog.Logger {
@@ -73,4 +79,74 @@ func TestStallRatioClamped(t *testing.T) {
 	if s.StallRatio != 1 {
 		t.Fatalf("StallRatio = %v, want clamped to 1", s.StallRatio)
 	}
+}
+
+// Regression: /queueInfo advanced the window baseline on every call, so any
+// extra caller (monitoring, an operator, a port scanner) chopped the window
+// StallRatio is computed over. A chopped window easily holds no transfer at all
+// and then reports 0 — "downstream is fine" to the scaling FSM.
+func TestGetQueueInfoDoesNotAdvanceWindow(t *testing.T) {
+	logger := testLogger()
+	CheckQueue("t", logger) // baseline
+
+	TransferStart()
+	RecordWrite(60*time.Millisecond, 1024)
+	TransferEnd()
+	publish("t", logger) // what the aggregator would have done
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.GET("/queueInfo", GetQueueInfo(logger))
+
+	window.Lock()
+	at, integral := window.at, window.activeIntegral
+	window.Unlock()
+
+	for i := 0; i < 5; i++ {
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/queueInfo", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
+		}
+		var got ProxyStatus
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("decode: %v", err)
+		}
+		want, _ := Latest()
+		if got != want {
+			t.Fatalf("served %+v, want the published snapshot %+v", got, want)
+		}
+	}
+
+	window.Lock()
+	defer window.Unlock()
+	if !window.at.Equal(at) || window.activeIntegral != integral {
+		t.Fatal("reading /queueInfo advanced the window baseline")
+	}
+}
+
+// The aggregator is the only writer of the window: it keeps publishing, so a
+// blocked in-flight transfer shows up in the snapshot without any HTTP caller.
+func TestAggregatorPublishesSnapshots(t *testing.T) {
+	logger := testLogger()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	CheckQueue("t", logger) // baseline
+	TransferStart()
+	defer TransferEnd()
+	RecordWrite(80*time.Millisecond, 1024)
+
+	go StartAggregator(ctx, 10*time.Millisecond, logger)
+
+	deadline := time.Now().Add(3 * time.Second)
+	var s ProxyStatus
+	for time.Now().Before(deadline) {
+		var ok bool
+		if s, ok = Latest(); ok && s.StallRatio > 0 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("no snapshot with a positive stall ratio, last = %+v", s)
 }

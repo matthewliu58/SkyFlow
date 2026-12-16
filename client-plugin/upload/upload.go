@@ -468,7 +468,6 @@ func StartChunkSubmitLoop(
 			logger.Info("StartChunkSubmitLoop exit: context canceled", slog.String("pre", logPrefix))
 			return
 		default:
-			time.Sleep(ChunkSubmitDelay)
 		}
 
 		var status ChunkStatus
@@ -486,6 +485,23 @@ func StartChunkSubmitLoop(
 		} else {
 			if status != ChunkStatusInit {
 				continue
+			}
+		}
+
+		// Only a chunk that is really about to be submitted pays the pacing
+		// delay. Sleeping before the status check made a single expired chunk
+		// cost ChunkSubmitDelay for every chunk of the file (400 chunks = 40s),
+		// and on the resubmit path that stall ran inside ChunkEventLoop, so no
+		// ChunkFinished event could be handled while it lasted.
+		//
+		// A resubmit skips the delay altogether: the chunk is already late, and
+		// the worker queue back-pressures on its own.
+		if !resubmit {
+			select {
+			case <-ctx.Done():
+				logger.Info("StartChunkSubmitLoop exit: context canceled", slog.String("pre", logPrefix))
+				return
+			case <-time.After(ChunkSubmitDelay):
 			}
 		}
 
