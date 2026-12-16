@@ -1,9 +1,12 @@
 package s3
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func newRouterForTest(t *testing.T, mode, endpoint string) *ComposeRouter {
@@ -205,5 +208,69 @@ func TestComposeRouterMultipartModeDoesNotFallBack(t *testing.T) {
 func TestIsUnsupportedCopyError(t *testing.T) {
 	if isUnsupportedCopyError(context.Canceled) {
 		t.Error("context errors must not be treated as unsupported backends")
+	}
+}
+
+// The caller passes the merge context (util.MergeTimeout, 30s), which fits a
+// metadata-only compose. UploadPartCopy moves bytes server-side once per part,
+// so a merge context that dies mid-copy must not abort the run: every chunk is
+// already in the bucket.
+func TestMultipartComposeOutlivesCanceledMergeContext(t *testing.T) {
+	srv, f := newFakeS3Server(t, map[string][]byte{
+		"f.part.0": []byte("AAAA"),
+		"f.part.1": []byte("BBBB"),
+	})
+	r := newRouterForTest(t, ComposeModeMultipart, srv.URL)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f.setOnCopyPart(func() { cancel() })
+
+	if err := r.ComposeFile(ctx, "f.bin", []string{"f.part.0", "f.part.1"}, "t", testLogger()); err != nil {
+		t.Fatalf("a merge context canceled mid-copy must not abort the run: %v", err)
+	}
+	if data, ok := f.get("f.bin"); !ok || string(data) != "AAAABBBB" {
+		t.Fatalf("merged object = %q ok=%v, want AAAABBBB", data, ok)
+	}
+}
+
+// UploadPartCopy runs concurrently. S3 accepts the parts of one upload in any
+// order but requires CompleteMultipartUpload to list them by ascending part
+// number, so collecting the results in completion order would merge the object
+// wrong. Part 1 is answered last, which makes finish order differ from part
+// order and gives the assertion something to catch.
+func TestMultipartComposeKeepsPartOrderUnderConcurrency(t *testing.T) {
+	const partCount = 20
+	objects := make(map[string][]byte, partCount)
+	parts := make([]string, 0, partCount)
+	var want []byte
+	for i := 0; i < partCount; i++ {
+		name := fmt.Sprintf("f.part.%02d", i)
+		body := bytes.Repeat([]byte{byte('a' + i)}, 4)
+		objects[name] = body
+		parts = append(parts, name)
+		want = append(want, body...)
+	}
+	srv, f := newFakeS3Server(t, objects)
+	f.setCopyPartDelay(func(partNumber int32) time.Duration {
+		if partNumber == 1 {
+			return 500 * time.Millisecond
+		}
+		return 0
+	})
+	r := newRouterForTest(t, ComposeModeMultipart, srv.URL)
+
+	if err := r.ComposeFile(context.Background(), "f.bin", parts, "t", testLogger()); err != nil {
+		t.Fatalf("ComposeFile: %v", err)
+	}
+	data, ok := f.get("f.bin")
+	if !ok {
+		t.Fatal("merged object missing")
+	}
+	if !bytes.Equal(data, want) {
+		t.Fatalf("merged object = %q, want %q", data, want)
+	}
+	if calls, open := f.stats(); calls != partCount || open != 0 {
+		t.Errorf("UploadPartCopy calls = %d open uploads = %d, want %d and 0", calls, open, partCount)
 	}
 }

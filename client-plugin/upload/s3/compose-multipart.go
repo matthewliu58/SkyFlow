@@ -16,6 +16,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
+	"golang.org/x/sync/errgroup"
 )
 
 // Merge strategies for S3 destinations. The legacy client-side merge downloads
@@ -42,6 +43,17 @@ const (
 	// wait, not to http.Client.Timeout: the server only answers once the copy
 	// is done, so a client-side total timeout would abort a healthy copy.
 	multipartRequestTimeout = 10 * time.Minute
+	// multipartComposeBudget bounds the whole CreateMultipartUpload ->
+	// UploadPartCopy x N -> CompleteMultipartUpload run. multipartRequestTimeout
+	// bounds a single call; the loop needs N of them, and unlike a GCS compose
+	// UploadPartCopy really moves bytes server-side. The caller passes the merge
+	// context (util.MergeTimeout, 30s), which only fits a metadata-only compose.
+	multipartComposeBudget = 30 * time.Minute
+	// multipartCopyConcurrency bounds how many UploadPartCopy calls run at
+	// once. The storage copies bytes server-side, so a serial run of 200 parts
+	// takes minutes; 8 in flight keeps the backend busy without starving other
+	// work on the same bucket.
+	multipartCopyConcurrency = 8
 )
 
 // ComposeRouter picks the merge strategy at runtime (s3_compose_mode), so both
@@ -160,12 +172,18 @@ func (m *MultipartCompose) ComposeFile(
 	default:
 	}
 
-	client, err := m.newClient(ctx)
+	// A caller that already gave up is honoured above; past that point the merge
+	// runs on its own deadline. Every chunk is already in the bucket, so cutting
+	// the copies short would waste the whole transfer.
+	composeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), multipartComposeBudget)
+	defer cancel()
+
+	client, err := m.newClient(composeCtx)
 	if err != nil {
 		return fmt.Errorf("new multipart s3 client failed: %w", err)
 	}
 
-	created, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+	created, err := client.CreateMultipartUpload(composeCtx, &s3.CreateMultipartUploadInput{
 		Bucket: aws.String(m.bucket),
 		Key:    aws.String(objectName),
 	})
@@ -199,35 +217,49 @@ func (m *MultipartCompose) ComposeFile(
 		}
 	}()
 
-	completedParts := make([]types.CompletedPart, 0, len(parts))
+	// Each part is copied independently: S3 accepts the parts of one upload in
+	// any order and only requires CompleteMultipartUpload to list them by
+	// ascending part number. Pre-allocating the slice keeps that order and
+	// gives every goroutine its own index, so no lock is needed.
+	completedParts := make([]types.CompletedPart, len(parts))
+	g, gctx := errgroup.WithContext(composeCtx)
+	g.SetLimit(multipartCopyConcurrency)
 	for i, part := range parts {
-		partNumber := int32(i + 1)
-		out, copyErr := client.UploadPartCopy(ctx, &s3.UploadPartCopyInput{
-			Bucket:     aws.String(m.bucket),
-			Key:        aws.String(objectName),
-			UploadId:   aws.String(uploadID),
-			PartNumber: aws.Int32(partNumber),
-			CopySource: aws.String(fmt.Sprintf("/%s/%s", m.bucket, part)),
+		g.Go(func() error {
+			partNumber := int32(i + 1)
+			out, copyErr := client.UploadPartCopy(gctx, &s3.UploadPartCopyInput{
+				Bucket:     aws.String(m.bucket),
+				Key:        aws.String(objectName),
+				UploadId:   aws.String(uploadID),
+				PartNumber: aws.Int32(partNumber),
+				CopySource: aws.String(fmt.Sprintf("/%s/%s", m.bucket, part)),
+			})
+			if copyErr != nil {
+				return fmt.Errorf("upload part copy %d of %s (from %s) failed: %w",
+					partNumber, objectName, part, copyErr)
+			}
+			if out.CopyPartResult == nil || aws.ToString(out.CopyPartResult.ETag) == "" {
+				return fmt.Errorf("upload part copy %d of %s returned no ETag", partNumber, objectName)
+			}
+			completedParts[i] = types.CompletedPart{
+				ETag:       aws.String(aws.ToString(out.CopyPartResult.ETag)),
+				PartNumber: aws.Int32(partNumber),
+			}
+			logger.Info("upload part copy success",
+				slog.String("pre", logPrefix),
+				slog.String("object", objectName),
+				slog.Int("partNumber", int(partNumber)),
+				slog.String("from", part))
+			return nil
 		})
-		if copyErr != nil {
-			return fmt.Errorf("upload part copy %d of %s (from %s) failed: %w",
-				partNumber, objectName, part, copyErr)
-		}
-		if out.CopyPartResult == nil || aws.ToString(out.CopyPartResult.ETag) == "" {
-			return fmt.Errorf("upload part copy %d of %s returned no ETag", partNumber, objectName)
-		}
-		completedParts = append(completedParts, types.CompletedPart{
-			ETag:       aws.String(aws.ToString(out.CopyPartResult.ETag)),
-			PartNumber: aws.Int32(partNumber),
-		})
-		logger.Info("upload part copy success",
-			slog.String("pre", logPrefix),
-			slog.String("object", objectName),
-			slog.Int("partNumber", int(partNumber)),
-			slog.String("from", part))
+	}
+	// Wait before returning: the deferred AbortMultipartUpload must not run
+	// while copies are still in flight.
+	if err := g.Wait(); err != nil {
+		return err
 	}
 
-	if _, err = client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+	if _, err = client.CompleteMultipartUpload(composeCtx, &s3.CompleteMultipartUploadInput{
 		Bucket:   aws.String(m.bucket),
 		Key:      aws.String(objectName),
 		UploadId: aws.String(uploadID),
@@ -250,7 +282,7 @@ func (m *MultipartCompose) ComposeFile(
 			Bucket: aws.String(m.bucket),
 			Key:    aws.String(part),
 		}
-		if _, delErr := client.DeleteObject(ctx, delInput); delErr != nil {
+		if _, delErr := client.DeleteObject(composeCtx, delInput); delErr != nil {
 			logger.Warn("delete part object failed",
 				slog.String("pre", logPrefix),
 				slog.String("part", part),

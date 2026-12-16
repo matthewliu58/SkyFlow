@@ -3,6 +3,7 @@ package s3
 import (
 	"bytes"
 	"context"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"log/slog"
@@ -11,11 +12,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func testLogger() *slog.Logger {
@@ -39,6 +41,14 @@ type fakeS3 struct {
 	// failCreateUpload makes CreateMultipartUpload answer 500, exercising the
 	// generic-error fallback path.
 	failCreateUpload bool
+	// onCopyPart runs inside an UploadPartCopy before it is answered, so a test
+	// can cancel the caller's context mid-compose. It is called with f.mu held,
+	// so it must not touch the fake itself.
+	onCopyPart func()
+	// copyPartDelay returns how long an UploadPartCopy of partNumber sleeps
+	// before the fake answers it, so a test can force parts to finish out of
+	// order. The sleep runs before f.mu is taken, hence the atomic value.
+	copyPartDelay atomic.Value // func(partNumber int32) time.Duration
 }
 
 type fakeUpload struct {
@@ -52,6 +62,16 @@ func (f *fakeS3) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := strings.TrimPrefix(r.URL.Path, "/bkt/")
 		query := r.URL.Query()
+		// A late UploadPartCopy lets a test reorder completions. This runs
+		// before f.mu: the fake handles one request at a time, so sleeping
+		// under the lock would stall every other part instead of delaying one.
+		if r.Method == http.MethodPut && r.Header.Get("X-Amz-Copy-Source") != "" {
+			if fn, _ := f.copyPartDelay.Load().(func(int32) time.Duration); fn != nil {
+				if n, convErr := strconv.Atoi(query.Get("partNumber")); convErr == nil {
+					time.Sleep(fn(int32(n)))
+				}
+			}
+		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
 
@@ -81,14 +101,39 @@ func (f *fakeS3) handler() http.Handler {
 					w.WriteHeader(http.StatusNotFound)
 					return
 				}
-				nums := make([]int32, 0, len(up.parts))
-				for n := range up.parts {
-					nums = append(nums, n)
+				// Real S3 reads the parts list from the request body and rejects
+				// anything that is not sorted by ascending part number with
+				// InvalidPartOrder. The fake does the same: a client that
+				// completes out of order must not silently produce a merged
+				// object in the wrong order, otherwise the ordering regression
+				// test would pass on a broken implementation.
+				var req struct {
+					Parts []struct {
+						PartNumber int32 `xml:"PartNumber"`
+					} `xml:"Part"`
 				}
-				sort.Slice(nums, func(i, j int) bool { return nums[i] < nums[j] })
+				body, _ := io.ReadAll(r.Body)
+				if xmlErr := xml.Unmarshal(body, &req); xmlErr != nil || len(req.Parts) == 0 {
+					w.WriteHeader(http.StatusBadRequest)
+					fmt.Fprint(w, `<Error><Code>MalformedXML</Code><Message>bad complete body</Message></Error>`)
+					return
+				}
 				var merged []byte
-				for _, n := range nums {
-					merged = append(merged, up.parts[n]...)
+				prev := int32(0)
+				for _, p := range req.Parts {
+					if p.PartNumber <= prev {
+						w.WriteHeader(http.StatusBadRequest)
+						fmt.Fprint(w, `<Error><Code>InvalidPartOrder</Code><Message>parts must be in ascending order</Message></Error>`)
+						return
+					}
+					prev = p.PartNumber
+					data, exists := up.parts[p.PartNumber]
+					if !exists {
+						w.WriteHeader(http.StatusBadRequest)
+						fmt.Fprint(w, `<Error><Code>InvalidPart</Code><Message>part was never uploaded</Message></Error>`)
+						return
+					}
+					merged = append(merged, data...)
 				}
 				f.objects[up.key] = merged
 				delete(f.uploads, id)
@@ -109,6 +154,9 @@ func (f *fakeS3) handler() http.Handler {
 				partNumber := int32(n)
 				if src := r.Header.Get("X-Amz-Copy-Source"); src != "" {
 					f.copyPartCalls++
+					if f.onCopyPart != nil {
+						f.onCopyPart()
+					}
 					if f.rejectCopyPart {
 						w.WriteHeader(http.StatusNotImplemented)
 						fmt.Fprintf(w, `<Error><Code>NotImplemented</Code><Message>UploadPartCopy is not supported</Message></Error>`)
@@ -223,6 +271,16 @@ func (f *fakeS3) setFailCreateUpload(fail bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.failCreateUpload = fail
+}
+
+func (f *fakeS3) setOnCopyPart(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.onCopyPart = fn
+}
+
+func (f *fakeS3) setCopyPartDelay(fn func(partNumber int32) time.Duration) {
+	f.copyPartDelay.Store(fn)
 }
 
 func (f *fakeS3) stats() (copyPartCalls, openUploads int) {
