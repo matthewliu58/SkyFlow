@@ -1,0 +1,13 @@
+# Compiled module binaries (same names as the module directories)
+/client-plugin/client-plugin
+/control-plane/control-plane
+/data-plane/data-plane
+/data-proxy/data-proxy
+
+# Runtime output: logs, nohup stdout/stderr
+/*/log/
+/*/nohup.out
+
+# Control-plane runtime state
+/control-plane/vm_storage/
+/control-plane/.etcd-run-test/
