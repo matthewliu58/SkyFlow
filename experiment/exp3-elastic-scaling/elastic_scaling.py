@@ -46,21 +46,21 @@ from matplotlib.ticker import MultipleLocator
 
 from figure_style import DIVIDER, GRID, INK, MUTED, apply_style, full_frame, save
 
-# The three middle-tier proxies of the topology figure, west to east, so the
+# The three Asia-Pacific proxies of the topology figure, left to right, so the
 # node names match the topology and the paper's deployment.
-PROXIES = ["London", "Frankfurt", "Milan"]
+PROXIES = ["Tokyo", "Singapore", "Seoul"]
 
 # Colours keep the shared palette; here they encode the node, not a configuration.
 PROXY_COLORS = {
-    "London": "#4C72B0",
-    "Frankfurt": "#DD8452",
-    "Milan": "#C44E52",
+    "Tokyo": "#4C72B0",
+    "Singapore": "#DD8452",
+    "Seoul": "#C44E52",
 }
 
 # Synthetic levels. Egress in Gbps, backlog in GB, CBV in the normalised unit the
 # threshold is quoted in (1.0 = the trigger).
-DEMO_EGRESS = {"London": 1.95, "Frankfurt": 2.25, "Milan": 2.60}
-DEMO_BACKLOG = {"London": 0.34, "Frankfurt": 0.42, "Milan": 0.52}
+DEMO_EGRESS = {"Tokyo": 1.95, "Singapore": 2.25, "Seoul": 2.60}
+DEMO_BACKLOG = {"Tokyo": 0.34, "Singapore": 0.42, "Seoul": 0.52}
 
 # Amplitude of the oscillation before / after the capacity step, and the capacity
 # step itself. The post-scaling level is higher because the extra VMs are also
@@ -72,7 +72,7 @@ CAPACITY_STEP = 1.10
 # CBV ramps up to the threshold and only then is it crossed; afterwards each node
 # unwinds at its own rate because the added capacity meets a different local load.
 DEMO_CBV_KNEE = 0.98
-DEMO_CBV_DECAY = {"London": 0.50, "Frankfurt": 0.62, "Milan": 0.74}
+DEMO_CBV_DECAY = {"Tokyo": 0.50, "Singapore": 0.62, "Seoul": 0.74}
 
 # A large filled area needs a touch more contrast than the shared band grey to
 # stay visible against white paper, so this figure keeps its own value.

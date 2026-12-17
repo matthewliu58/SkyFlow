@@ -58,7 +58,7 @@ names so the harness contract does not move, and `CONFIG_LABELS` in
 
 | Script | Output | Figure | Question it answers |
 | --- | --- | --- | --- |
-| `throughput_cost.py` | `output/throughput-cost.{png,pdf}` | Fig. 1 | One vertical strip per (transfer pair, configuration) at that path's fixed unit price: x = cost per GB, y = throughput of each task. Colour = configuration, marker shape = pair (◇ = Asia→Europe, △ = North America→Europe; the filled pentagons in the legend are colour keys only). A dashed grey curve traces the efficiency edge just outside the markers: a guide to the eye for which corner of the cost-throughput plane the data occupies. Does SkyFlow keep the throughput of the price-less setting at close to the cost of the queue-less one? |
+| `throughput_cost.py` | `output/throughput-cost.{png,pdf}` | Fig. 1 | One vertical strip per (transfer pair, configuration) at that path's fixed unit price: x = cost per GB, y = throughput of each task. Colour = configuration, marker shape = pair (◇ = Europe→Asia-Pacific, △ = North America→Asia-Pacific; the filled pentagons in the legend are colour keys only). A dashed grey curve traces the efficiency edge just outside the markers: a guide to the eye for which corner of the cost-throughput plane the data occupies. Does SkyFlow keep the throughput of the price-less setting at close to the cost of the queue-less one? |
 | `stability.py` | `output/stability.{png,pdf}` | Fig. 2 | One axes, two boxes per configuration: solid = queue-backlog variance (the effect), hatched = node-bandwidth variance (the control that rules out a calmer network). Both are Gbps², so they share one axis instead of two panels. Columns run full weight first, then the two single-term removals. |
 | `fairness_throughput.py` | `output/fairness-throughput.{png,pdf}` | Fig. 3 | SkyFlow only, dual axis over the increasing input-load tiers: Jain in red (solid, circles, left) against aggregated throughput in black (dashed, squares, right); only the curves are coloured, axis labels stay black. The figure is not a comparison — colour encodes the quantity here, since there is only one scheme |
 
@@ -183,14 +183,14 @@ All coordinates are fractions of the canvas, origin bottom-left:
 
 ## Notes
 
-- The three Europe proxies sit in one row and Warsaw sits under the middle one,
-  so the Europe side is three curves converging from a symmetric fan instead of
-  one long diagonal.
-- The region titles sit in the top-left corner rather than centred, because the
-  two diagonals run through the top strip of the lower region and would strike
-  through a centred label.
+- The three lower-band (Asia-Pacific) proxies sit in one row and the left storage stack
+  sits under the middle one, so the lower side is three curves converging from a
+  symmetric fan instead of one long diagonal.
+- Region titles sit in the top-left corner except the lower band, which parks
+  its title in the bottom-left corner because the two diagonals run through the
+  top strip of the lower region and would strike through a longer label.
 - The two cross-region diagonals meet in the empty band between the rows, just
-  above the Europe border, which is why the crossing stays legible instead of
+  above the lower-band border, which is why the crossing stays legible instead of
   being buried inside a box.
 - The figure has no data dependency, so it renders identically on any machine;
   the PNG and PDF are tracked so reviewers can read the figure without running

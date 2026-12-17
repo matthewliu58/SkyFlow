@@ -1,8 +1,8 @@
-"""Landscape topology figure: two source regions feed one Europe region.
+"""Landscape topology figure: two source regions sit on top, the destination band below.
 
 The sketch this replaces is about 2:1, which leaves half of a page column empty.
-The three regions are re-flowed into two bands: the two source regions sit side
-by side on top and Europe takes the band underneath, so the drawing fills a
+The three regions are re-flowed into two bands: North America sits top-left,
+Europe sits top-right and Asia-Pacific takes the band underneath, so the drawing fills a
 landscape page in both directions instead of leaving a white strip beside it. The
 page size matches the three result figures (6.4 x 4.8 in).
 
@@ -46,58 +46,64 @@ STACK_OFFSET = 0.012
 # disturbs the geometry. Region: (x0, y0, width, height).
 REGIONS = {
     "North America": (0.015, 0.575, 0.470, 0.410),
-    "Asia": (0.515, 0.575, 0.470, 0.410),
-    "Europe": (0.015, 0.015, 0.970, 0.530),
+    "Europe": (0.515, 0.575, 0.470, 0.410),
+    "Asia-Pacific": (0.015, 0.015, 0.970, 0.530),
+}
+
+# Region titles sit top-left by default. The lower band parks its title in the
+# bottom-left corner instead: the incoming diagonals run through its top strip
+# and would strike through a longer label such as "Asia-Pacific".
+TITLE_CORNER = {
+    "Asia-Pacific": "bottom-left",
 }
 
 # Node boxes grouped by the region that owns them, so colouring a region colours
 # its boxes too. Each entry: (x0, y0, width, height), two lines of text per box.
-# The three Europe proxies share one row and Warsaw sits under the middle one.
+# The three lower-band proxies share one row and the left storage stack sits under
+# the middle one.
 NODES = {
     "North America": {
-        "Storage\nBeauharnois": (0.043, 0.645, 0.188, 0.155),
-        "Skyflow Proxy\nBeauharnois": (0.267, 0.645, 0.188, 0.155),
-    },
-    "Asia": {
-        "Storage\nSingapore": (0.543, 0.645, 0.188, 0.155),
-        "Skyflow Proxy\nSingapore": (0.767, 0.645, 0.188, 0.155),
+        "Storage\nSan Francisco": (0.043, 0.645, 0.188, 0.155),
+        "Skyflow Proxy\nLos Angeles": (0.267, 0.645, 0.188, 0.155),
     },
     "Europe": {
-        "Skyflow Proxy\nLondon": (0.135, 0.375, 0.190, 0.110),
-        "Skyflow Proxy\nMilan": (0.405, 0.375, 0.190, 0.110),
-        "Skyflow Proxy\nFrankfurt": (0.675, 0.375, 0.190, 0.110),
-        "Storage\nWarsaw": (0.280, 0.085, 0.190, 0.110),
-        "Storage\nRoubaix": (0.510, 0.085, 0.190, 0.110),
+        "Storage\nFrankfurt": (0.543, 0.645, 0.188, 0.155),
+        "Skyflow Proxy\nFrankfurt": (0.767, 0.645, 0.188, 0.155),
+    },
+    "Asia-Pacific": {
+        "Skyflow Proxy\nTokyo": (0.135, 0.375, 0.190, 0.110),
+        "Skyflow Proxy\nSingapore": (0.405, 0.375, 0.190, 0.110),
+        "Skyflow Proxy\nSeoul": (0.675, 0.375, 0.190, 0.110),
+        "Storage\nSingapore": (0.280, 0.085, 0.190, 0.110),
+        "Storage\nSydney": (0.510, 0.085, 0.190, 0.110),
     },
 }
 
-# Flat view of the same boxes, keyed by label, for the link end points.
-BOX = {label: rect for boxes in NODES.values() for label, rect in boxes.items()}
-
 # Storage -> proxy inside one region: a plain line, the traffic never leaves.
+# The region scopes the lookup because two regions can share a city name.
 LOCAL_LINKS = [
-    ("Storage\nBeauharnois", "Skyflow Proxy\nBeauharnois"),
-    ("Storage\nSingapore", "Skyflow Proxy\nSingapore"),
+    ("North America", "Storage\nSan Francisco", "Skyflow Proxy\nLos Angeles"),
+    ("Europe", "Storage\nFrankfurt", "Skyflow Proxy\nFrankfurt"),
 ]
 
 # Cross-region traffic: (tail, head, curvature). Every source proxy reaches every
-# Europe proxy, so the fan out of each source crosses the fan out of the other in
-# the empty band between the rows, just above the Europe border. The curvature
+# lower-band proxy, so the fan out of each source crosses the fan out of the other
+# in the empty band between the rows, just above the lower border. The curvature
 # only separates the strands; it does not change which node reaches which.
 CROSS_LINKS = [
-    ((0.300, 0.645), (0.185, 0.485), 0.0),    # Proxy Beauharnois -> Proxy London
-    ((0.330, 0.645), (0.450, 0.485), -0.06),  # Proxy Beauharnois -> Proxy Milan
-    ((0.360, 0.645), (0.715, 0.485), -0.10),  # Proxy Beauharnois -> Proxy Frankfurt
-    ((0.800, 0.645), (0.290, 0.485), 0.10),   # Proxy Singapore -> Proxy London
-    ((0.830, 0.645), (0.550, 0.485), 0.06),   # Proxy Singapore -> Proxy Milan
-    ((0.860, 0.645), (0.815, 0.485), 0.0),    # Proxy Singapore -> Proxy Frankfurt
-    # Europe: every proxy reaches both storage sites.
-    ((0.230, 0.375), (0.375, 0.195), 0.08),   # London -> Warsaw
-    ((0.230, 0.375), (0.605, 0.195), -0.16),  # London -> Roubaix
-    ((0.500, 0.375), (0.375, 0.195), -0.10),  # Milan -> Warsaw
-    ((0.500, 0.375), (0.605, 0.195), 0.10),   # Milan -> Roubaix
-    ((0.770, 0.375), (0.375, 0.195), -0.16),  # Frankfurt -> Warsaw
-    ((0.770, 0.375), (0.605, 0.195), 0.08),   # Frankfurt -> Roubaix
+    ((0.300, 0.645), (0.185, 0.485), 0.0),    # Proxy Los Angeles -> Proxy Tokyo
+    ((0.330, 0.645), (0.450, 0.485), -0.06),  # Proxy Los Angeles -> Proxy Singapore
+    ((0.360, 0.645), (0.715, 0.485), -0.10),  # Proxy Los Angeles -> Proxy Seoul
+    ((0.800, 0.645), (0.290, 0.485), 0.10),   # Proxy Frankfurt -> Proxy Tokyo
+    ((0.830, 0.645), (0.550, 0.485), 0.06),   # Proxy Frankfurt -> Proxy Singapore
+    ((0.860, 0.645), (0.815, 0.485), 0.0),    # Proxy Frankfurt -> Proxy Seoul
+    # Lower band: every proxy reaches both storage sites.
+    ((0.230, 0.375), (0.375, 0.195), 0.08),   # Tokyo -> Singapore
+    ((0.230, 0.375), (0.605, 0.195), -0.16),  # Tokyo -> Sydney
+    ((0.500, 0.375), (0.375, 0.195), -0.10),  # Singapore -> Singapore
+    ((0.500, 0.375), (0.605, 0.195), 0.10),   # Singapore -> Sydney
+    ((0.770, 0.375), (0.375, 0.195), -0.16),  # Seoul -> Singapore
+    ((0.770, 0.375), (0.605, 0.195), 0.08),   # Seoul -> Sydney
 ]
 
 
@@ -120,10 +126,15 @@ def draw(font_size: int, width: float, height: float, out: str) -> None:
                 linewidth=1.0, zorder=0,
             )
         )
-        # Top-left corner of the box: centred labels collide with the two
-        # diagonals that run through the top strip of the lower region.
+        # Top-left corner of the box by default, or bottom-left where set: the
+        # diagonals run through the top strip of the lower region and would
+        # strike through a label placed there.
+        if TITLE_CORNER.get(title) == "bottom-left":
+            tx, ty = x0 + 0.028, y0 + 0.040
+        else:
+            tx, ty = x0 + 0.028, y0 + h - 0.040
         ax.text(
-            x0 + 0.028, y0 + h - 0.040, title,
+            tx, ty, title,
             ha="left", va="center", fontsize=font_size + 2,
             color=REGION_INK, fontweight="bold", zorder=5,
         )
@@ -164,9 +175,9 @@ def draw(font_size: int, width: float, height: float, out: str) -> None:
                     color=PROXY_INK, linespacing=1.9, zorder=4,
                 )
 
-    for src, dst in LOCAL_LINKS:
-        sx, sy, sw, sh = BOX[src]
-        dx, _, _, dh = BOX[dst]
+    for region, src, dst in LOCAL_LINKS:
+        sx, sy, sw, sh = NODES[region][src]
+        dx, _, _, dh = NODES[region][dst]
         y = sy + sh / 2
         ax.plot([sx + sw, dx], [y, sy + dh / 2], color=INK, linewidth=1.0, zorder=2)
 

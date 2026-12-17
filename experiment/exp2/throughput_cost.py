@@ -60,29 +60,29 @@ from figure_style import (
     save,
 )
 
-# Two pairs, because the topology has two source regions (Asia, North America)
-# and one destination region (Europe). Keys are the data values, labels are what
+# Two pairs, because the topology has two source regions (North America, Europe)
+# and one destination region (Asia-Pacific). Keys are the data values, labels are what
 # the reader sees; unlisted keys still get a panel slot and a raw label.
-LINKS = ["asia-europe", "north-america-europe"]
+LINKS = ["north-america-asia-pacific", "europe-asia-pacific"]
 LINK_LABELS = {
-    "asia-europe": "Asia→Europe",
-    "north-america-europe": "North America→Europe",
+    "north-america-asia-pacific": "North America→Asia-Pacific",
+    "europe-asia-pacific": "Europe→Asia-Pacific",
 }
 
 # Marker shape carries the pair, colour carries the configuration. Diamond vs
 # triangle differ at any size; two mirrored triangles did not. The colour key in
 # the legend uses a pentagon so it never reads as one of the two pair shapes.
-LINK_MARKERS = {"asia-europe": "D", "north-america-europe": "^"}
+LINK_MARKERS = {"europe-asia-pacific": "D", "north-america-asia-pacific": "^"}
 # A diamond reads heavier than a triangle at the same point size, so the two
 # shapes are tuned to carry the same visual weight.
-LINK_MARKER_SIZES = {"asia-europe": 13.0, "north-america-europe": 15.5}
+LINK_MARKER_SIZES = {"europe-asia-pacific": 13.0, "north-america-asia-pacific": 15.5}
 CONFIG_KEY_MARKER = "p"
 
 # Per-link level: (cost per GB USD, throughput Gbps) at the Throughput-Optimal
 # setting. Only used by --write-demo.
 DEMO_LINK_BASE = {
-    "asia-europe": (0.0340, 3.10),
-    "north-america-europe": (0.0260, 2.65),
+    "north-america-asia-pacific": (0.0260, 2.65),
+    "europe-asia-pacific": (0.0340, 3.10),
 }
 
 # Configuration deviation from that level: (cost factor, throughput factor).
