@@ -51,8 +51,8 @@ def draw_burst_cases(cases: list[dict], out: str, width: float, height: float) -
 
     # Two categorical accents plus a neutral: what both policies cover (blue), the
     # middle band only adaptive reaches (orange - the band the figure is about), and
-    # the long gaps nobody can shield (neutral grey).
-    bar_both, bar_adaptive, bar_neither = fs.DORMANT, "#DD8452", "#D9D9D9"
+    # the long gaps nobody can shield (neutral grey, dark enough to read on white).
+    bar_both, bar_adaptive, bar_neither = fs.DORMANT, "#DD8452", "#C6C6C6"
     bar_colors = []
     for left, right in zip(edges[:-1], edges[1:]):
         mid = (left + right) / 2
@@ -65,53 +65,59 @@ def draw_burst_cases(cases: list[dict], out: str, width: float, height: float) -
     ax.bar(edges[:-1], counts, width=(edges[1] - edges[0]) * 0.96,
            color=bar_colors, edgecolor="white", linewidth=0.8, align="edge", zorder=2)
 
-    # Darker crimson than the orange bars so the threshold stays readable where it
-    # cuts through them; the adaptive threshold is black.
+    # Headroom above the tallest bar: the threshold labels sit there instead of
+    # crowding the bars. Thresholds stay dashed; the fixed one is a darker crimson
+    # than the orange bars so it reads across them, the adaptive one is black.
+    y_top = counts.max() * 1.18
+    ax.set_ylim(0, y_top)
+    ax.set_xlim(0, 1260)
     fixed_line = "#A83236"
-    ax.axvline(fixed_limit, color=fixed_line, lw=1.4, ls="--", zorder=3)
-    ax.axvline(adaptive_limit, color=fs.INK, lw=1.4, ls="--", zorder=3)
+    for limit, color in ((fixed_limit, fixed_line), (adaptive_limit, fs.INK)):
+        ax.axvline(limit, color=color, lw=1.4, ls=(0, (5, 3)), zorder=3)
 
     fixed_cov = sum(v <= fixed_limit for v in intervals) / len(intervals) * 100
     adaptive_cov = sum(v <= adaptive_limit for v in intervals) / len(intervals) * 100
-    box = dict(boxstyle="round,pad=0.25", facecolor="white", edgecolor=fs.GRID, lw=0.7)
-    # Each label sits up and to the right of its line and points back at it, so a
-    # percentage can never be read against the wrong threshold. x is in data units and
-    # y in axes fraction, so a label keeps its height whatever the counts do.
+    pill = dict(boxstyle="round,pad=0.28", facecolor="white",
+                edgecolor=fs.GRID, lw=0.7)
+    # Each percentage sits just to the right of its own threshold at the top of the
+    # plot, with a short arrow back to the line, so it cannot be read against the
+    # wrong threshold and the callouts no longer drift across the panel.
     for limit, label, color in (
         (fixed_limit, f"fixed {fixed_cov:.0f}%", fixed_line),
         (adaptive_limit, f"adaptive {adaptive_cov:.0f}%", fs.INK),
     ):
-        ax.annotate(label, xy=(limit, 0.78), xycoords=ax.get_xaxis_transform(),
-                    xytext=(limit + 52, 0.96), textcoords=ax.get_xaxis_transform(),
-                    ha="left", va="top", fontsize=8.6, color=color, bbox=box, zorder=4,
+        ax.annotate(label, xy=(limit, 0.90), xycoords=ax.get_xaxis_transform(),
+                    xytext=(limit + 16, 0.965), textcoords=ax.get_xaxis_transform(),
+                    ha="left", va="top", fontsize=8.8, color=color, bbox=pill,
+                    zorder=5,
                     arrowprops=dict(arrowstyle="-|>", mutation_scale=9, color=color,
-                                    lw=0.9, shrinkA=2, shrinkB=1))
+                                    lw=0.9, shrinkA=3, shrinkB=1))
 
     from matplotlib.patches import Patch
     handles = [
-        Patch(facecolor=bar_both, edgecolor="white", lw=0.8, label="Both"),
-        Patch(facecolor=bar_adaptive, edgecolor="white", lw=0.8, label="Adaptive only"),
-        Patch(facecolor=bar_neither, edgecolor=fs.GRID, lw=0.6, label="Neither"),
+        Patch(facecolor=bar_both, edgecolor="none", label="Both"),
+        Patch(facecolor=bar_adaptive, edgecolor="none", label="Adaptive only"),
+        Patch(facecolor=bar_neither, edgecolor="none", label="Neither"),
     ]
-    ax.legend(handles=handles, loc="upper right", fontsize=8.6, handlelength=1.4,
-              borderpad=0.3, frameon=True)
+    ax.legend(handles=handles, loc="upper right", fontsize=8.8, handlelength=1.3,
+              handleheight=1.0, borderpad=0.45, labelspacing=0.45,
+              frameon=True, edgecolor=fs.DIVIDER, framealpha=0.95)
 
-    # The configuration behind the two thresholds, stated in the figure: without it
-    # the percentages are unreadable (43% of what setting?). Values come from the same
-    # constants the thresholds are drawn from, so they cannot drift apart.
-    ax.text(0.40, 0.70, f"fixed: T0 = {fixed_limit:.0f} s",
+    # The configuration behind the two thresholds, parked in the empty right-hand
+    # band above the short grey bars. Values come from the same constants the
+    # thresholds are drawn from, so they cannot drift apart.
+    ax.text(0.975, 0.50, f"fixed: T0 = {fixed_limit:.0f} s",
             transform=ax.transAxes, fontsize=8.6, color=fixed_line,
-            ha="left", va="top", zorder=4)
-    ax.text(0.40, 0.62,
+            ha="right", va="top", zorder=4)
+    ax.text(0.975, 0.44,
             "adaptive: T0 = {:.0f} s, λ = {:.0f} s, τ = {:.0f} s".format(
                 fixed_limit, demo_data.RET_LAMBDA, demo_data.RET_TAU),
             transform=ax.transAxes, fontsize=8.6, color=fs.INK,
-            ha="left", va="top", zorder=4)
+            ha="right", va="top", zorder=4)
 
-    ax.set_xlabel("Time between consecutive spikes (s)", fontsize=11)
-    ax.set_ylabel("Count", fontsize=11)
+    ax.set_xlabel("Time between consecutive spikes (s)")
+    ax.set_ylabel("Count")
     ax.set_xticks([0, 400, 800, 1200])
-    ax.tick_params(labelsize=10)
     ax.grid(axis="y", zorder=0)
     fig.subplots_adjust(left=0.11, right=0.97, bottom=0.14, top=0.95)
     fs.save(fig, out)

@@ -46,6 +46,7 @@ matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.colors import to_rgba
 from matplotlib.patches import Patch
 
 from figure_style import (
@@ -162,20 +163,23 @@ def draw_grouped_box(
                 },
             )
             patch = bp["boxes"][0]
-            patch.set_edgecolor(INK)
+            color = CONFIG_COLORS[cfg]
             patch.set_linewidth(0.9)
             # Both boxes carry the configuration's colour; the fill weight and the
             # hatch tell the two metrics apart, so the pair still reads as one
-            # configuration at a glance.
-            patch.set_facecolor(CONFIG_COLORS[cfg])
+            # configuration at a glance. Opacity goes into the face colour rather
+            # than the whole patch, so the hatch lines and border keep their full
+            # colour instead of fading to grey.
             if solid:
                 # The effect: solid, full-strength colour.
-                patch.set_alpha(BOX_ALPHA["solid"])
+                patch.set_facecolor(to_rgba(color, BOX_ALPHA["solid"]))
             else:
-                # The control: lighter fill under a hatch, so it is visibly the
-                # reference rather than a second equally loud measurement.
-                patch.set_alpha(BOX_ALPHA["hatched"])
+                # The control: lighter fill under a black hatch, so it is visibly
+                # the reference rather than a second equally loud measurement; the
+                # hatch stays black instead of fading with the fill.
+                patch.set_facecolor(to_rgba(color, BOX_ALPHA["hatched"]))
                 patch.set_hatch("////")
+            patch.set_edgecolor(INK)
 
             # Every sample is drawn under its box: with 300 samples the tails
             # are the point, and a box alone hides them. The dots keep the
@@ -230,15 +234,16 @@ def draw(
         ax.set_ylim(0, top * 1.15)
 
     handles = [
-        Patch(facecolor="#9E9E9E", edgecolor=INK, linewidth=0.9,
-              label=METRIC_LABELS["queue_variance"]),
-        Patch(facecolor="#9E9E9E", edgecolor=INK, linewidth=0.9, hatch="////",
+        Patch(facecolor=to_rgba("#9E9E9E", BOX_ALPHA["solid"]), edgecolor=INK,
+              linewidth=0.9, label=METRIC_LABELS["queue_variance"]),
+        Patch(facecolor=to_rgba("#9E9E9E", BOX_ALPHA["hatched"]), edgecolor=INK,
+              linewidth=0.9, hatch="////",
               label=METRIC_LABELS["bandwidth_variance"]),
     ]
     ax.legend(
-        handles=handles, loc="upper right", ncol=1, fontsize=9.5,
+        handles=handles, loc="upper right", ncol=2, fontsize=9.5,
         frameon=True, edgecolor="black", handlelength=1.8, labelspacing=0.55,
-        borderpad=0.6,
+        columnspacing=1.6, borderpad=0.6,
     )
 
     # Fixed margins instead of a tight crop: cropping would trim unequal amounts
